@@ -1,27 +1,12 @@
 /**
  * TV Timer for Vega OS.
  *
- * A stopwatch and a countdown timer in one app, driven entirely by the Fire
- * TV remote. Pure React Native — no WebView, no network, nothing to sign
- * into, works fully offline. KeplerFileSystem is not used; nothing is
- * persisted, so a session ends when the app leaves the foreground.
- *
- * Remote mapping:
- *   - D-pad left/right: switch between stopwatch and countdown
- *   - D-pad up/down: adjust the countdown minutes (countdown mode only)
- *   - OK: start / stop the running timer
- *   - Menu: reset the active timer
- *   - Back: quit to the launcher
- *   - Home: exit
+ * Stopwatch (with lap splits) and countdown timer (with quick presets + fine
+ * 10-second adjustments) driven entirely by the Fire TV remote. Pure React
+ * Native, works completely offline.
  */
-
 import React, {useCallback, useEffect, useState} from 'react';
-import {
-  BackHandler,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import {BackHandler, StyleSheet, Text, View} from 'react-native';
 import {
   useHideSplashScreenCallback,
   usePreventHideSplashScreen,
@@ -29,122 +14,156 @@ import {
   type HWEvent,
 } from '@amazon-devices/react-native-kepler';
 
-/** The two timer modes. */
 type Mode = 'stopwatch' | 'countdown';
 
-/**
- * One tenth of a second is the smallest unit we show, so the display never
- * jitters on a TV and the remote can hit whole seconds cleanly.
- */
 const TICK_MS = 100;
+const PRESET_MINUTES = [1, 3, 5, 10, 15, 30];
 
 export const App = () => {
   usePreventHideSplashScreen();
   const hideSplashScreenCallback = useHideSplashScreenCallback();
 
   const [mode, setMode] = useState<Mode>('stopwatch');
-  // Elapsed tenths for the stopwatch, remaining tenths for the countdown. A
-  // single shared counter keeps the display code in one place.
-  const [tenths, setTenths] = useState(0);
-  // Countdown starting value in tenths, so "reset" restores it.
-  const [countdownTotal, setCountdownTotal] = useState(0);
+  const [stopwatchTenths, setStopwatchTenths] = useState(0);
+  const [countdownTenths, setCountdownTenths] = useState(5 * 600); // default 5:00
+  const [countdownTotal, setCountdownTotal] = useState(5 * 600);
   const [running, setRunning] = useState(false);
+  const [finished, setFinished] = useState(false);
+  const [laps, setLaps] = useState<number[]>([]);
 
-  /** Format tenths of a second as H:MM:SS (stopwatch) or M:SS (countdown). */
-  const format = useCallback(
-    (t: number): string => {
-      const totalSecs = Math.floor(t / 10);
-      const h = Math.floor(totalSecs / 3600);
-      const m = Math.floor((totalSecs % 3600) / 60);
-      const s = totalSecs % 60;
-      const h10 = t % 10;
-      if (h > 0) {
-        return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${h10}`;
-      }
-      return `${m}:${String(s).padStart(2, '0')}.${h10}`;
-    },
-    [],
-  );
+  const format = useCallback((t: number): string => {
+    const totalSecs = Math.floor(t / 10);
+    const h = Math.floor(totalSecs / 3600);
+    const m = Math.floor((totalSecs % 3600) / 60);
+    const s = totalSecs % 60;
+    const h10 = t % 10;
+    if (h > 0) {
+      return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${h10}`;
+    }
+    return `${m}:${String(s).padStart(2, '0')}.${h10}`;
+  }, []);
 
-  /** Start or resume the tick loop. The effect below owns the interval. */
+  const activeTenths = mode === 'countdown' ? countdownTenths : stopwatchTenths;
+
   const start = useCallback(() => {
     if (running) return;
-    if (mode === 'countdown' && tenths <= 0) {
-      return; // nothing to count down
+    if (mode === 'countdown' && countdownTenths <= 0) {
+      if (countdownTotal > 0) {
+        setCountdownTenths(countdownTotal);
+        setFinished(false);
+        setRunning(true);
+      }
+      return;
     }
+    setFinished(false);
     setRunning(true);
-  }, [running, mode, tenths]);
+  }, [running, mode, countdownTenths, countdownTotal]);
 
-  /** Stop the tick loop without resetting. */
   const stop = useCallback(() => {
     setRunning(false);
   }, []);
 
-  // One owner for the interval. It depends only on running/mode, so a render
-  // caused by a tick cannot tear down and silently lose the loop.
   useEffect(() => {
     if (!running) return;
     const id = setInterval(() => {
-      setTenths(t => (mode === 'countdown' ? Math.max(0, t - 1) : t + 1));
+      if (mode === 'countdown') {
+        setCountdownTenths(t => Math.max(0, t - 1));
+      } else {
+        setStopwatchTenths(t => t + 1);
+      }
     }, TICK_MS);
     return () => clearInterval(id);
   }, [running, mode]);
 
-  // Countdown ends at zero instead of wrapping or ticking into negatives.
   useEffect(() => {
-    if (running && mode === 'countdown' && tenths <= 0) {
+    if (running && mode === 'countdown' && countdownTenths <= 0) {
       setRunning(false);
+      setFinished(true);
     }
-  }, [running, mode, tenths]);
+  }, [running, mode, countdownTenths]);
 
-  /** Reset the active timer to its starting value. */
   const reset = useCallback(() => {
     setRunning(false);
-    setTenths(mode === 'countdown' ? countdownTotal : 0);
+    setFinished(false);
+    if (mode === 'countdown') {
+      setCountdownTenths(countdownTotal);
+    } else {
+      setStopwatchTenths(0);
+      setLaps([]);
+    }
   }, [mode, countdownTotal]);
 
-  /** Switch to the other mode, carrying nothing over. */
   const toggleMode = useCallback(() => {
     setRunning(false);
+    setFinished(false);
     setMode(m => (m === 'stopwatch' ? 'countdown' : 'stopwatch'));
-    setTenths(0);
   }, []);
 
-  /** Bump the countdown up or down by a minute (remote up/down). */
   const adjustCountdown = useCallback(
-    (dir: 1 | -1) => {
-      if (mode !== 'countdown') return;
-      if (running) return;
-      const step = 600; // one minute in tenths
-      const next = Math.max(0, countdownTotal + dir * step);
+    (deltaTenths: number) => {
+      if (mode !== 'countdown' || running) return;
+      setFinished(false);
+      const next = Math.max(0, Math.min(99 * 600, countdownTotal + deltaTenths));
       setCountdownTotal(next);
-      setTenths(next);
+      setCountdownTenths(next);
     },
     [mode, running, countdownTotal],
   );
 
-  // Remote input: D-pad left/right switches mode, up/down adjusts the
-  // countdown, OK starts/stops, Menu resets.
+  const cyclePreset = useCallback(() => {
+    if (mode !== 'countdown' || running) return;
+    setFinished(false);
+    const curMin = Math.round(countdownTotal / 600);
+    const nextMin =
+      PRESET_MINUTES.find(m => m > curMin) ?? PRESET_MINUTES[0];
+    const next = nextMin * 600;
+    setCountdownTotal(next);
+    setCountdownTenths(next);
+  }, [mode, running, countdownTotal]);
+
+  const recordLap = useCallback(() => {
+    if (mode !== 'stopwatch' || stopwatchTenths <= 0) return;
+    setLaps(prev => [stopwatchTenths, ...prev].slice(0, 5));
+  }, [mode, stopwatchTenths]);
+
   useTVEventHandler(
-    useCallback((event: HWEvent) => {
-      if (event.eventKeyAction !== 0) {
-        return; // act on the press, not the release
-      }
-      const type = event.eventType;
-      if (type === 'dpadLeft' || type === 'dpadRight') {
-        toggleMode();
-      } else if (type === 'dpadUp' || type === 'dpadDown') {
-        adjustCountdown(type === 'dpadUp' ? 1 : -1);
-      } else if (type === 'select') {
-        running ? stop() : start();
-      } else if (type === 'menu') {
-        reset();
-      }
-    }, [mode, running, toggleMode, adjustCountdown, start, stop, reset]),
+    useCallback(
+      (event: HWEvent) => {
+        if (event.eventKeyAction !== 0) return;
+        const type = event.eventType;
+        if (type === 'dpadLeft' || type === 'dpadRight') {
+          toggleMode();
+        } else if (type === 'dpadUp') {
+          adjustCountdown(600);
+        } else if (type === 'dpadDown') {
+          adjustCountdown(-600);
+        } else if (type === 'fastForward') {
+          adjustCountdown(100);
+        } else if (type === 'rewind') {
+          adjustCountdown(-100);
+        } else if (type === 'playPause' || type === 'playpause') {
+          if (mode === 'stopwatch') recordLap();
+          else cyclePreset();
+        } else if (type === 'select') {
+          running ? stop() : start();
+        } else if (type === 'menu') {
+          reset();
+        }
+      },
+      [
+        mode,
+        running,
+        toggleMode,
+        adjustCountdown,
+        cyclePreset,
+        recordLap,
+        start,
+        stop,
+        reset,
+      ],
+    ),
   );
 
-  // Back falls through to the system and leaves the app. Returning true here
-  // swallows the press and strands the operator in the timer.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => false);
     return () => sub.remove();
@@ -155,21 +174,65 @@ export const App = () => {
   }, [hideSplashScreenCallback]);
 
   const isCountdown = mode === 'countdown';
-  const label = isCountdown ? 'Countdown' : 'Stopwatch';
-  const actionHint = running ? 'OK stop' : 'OK start';
-  const hint = isCountdown
-    ? `▲▼ minutes   ◀▶ mode   ${actionHint}   Menu reset`
-    : `◀▶ mode   ${actionHint}   Menu reset`;
+  const activeMin = Math.round(countdownTotal / 600);
 
   return (
     <View style={styles.container}>
-      <View style={styles.card}>
-        <Text style={styles.badge}>{label}</Text>
-        <Text style={styles.time}>{format(tenths)}</Text>
-        {isCountdown && countdownTotal === 0 && !running ? (
-          <Text style={styles.hint}>Set minutes with ▲▼</Text>
+      <View style={[styles.card, finished && styles.cardFinished]}>
+        <View style={styles.modeRow}>
+          <View style={[styles.modePill, !isCountdown && styles.modePillActive]}>
+            <Text style={[styles.modeText, !isCountdown && styles.modeTextActive]}>
+              STOPWATCH
+            </Text>
+          </View>
+          <View style={[styles.modePill, isCountdown && styles.modePillActive]}>
+            <Text style={[styles.modeText, isCountdown && styles.modeTextActive]}>
+              COUNTDOWN
+            </Text>
+          </View>
+        </View>
+
+        <Text style={[styles.time, finished && styles.timeFinished]}>
+          {format(activeTenths)}
+        </Text>
+
+        {finished ? (
+          <View style={styles.alertBanner}>
+            <Text style={styles.alertText}>TIME'S UP! Press OK to restart or Menu to reset</Text>
+          </View>
         ) : null}
-        <Text style={styles.hint}>{hint}</Text>
+
+        {isCountdown ? (
+          <View style={styles.presetRow}>
+            {PRESET_MINUTES.map(min => {
+              const active = !running && countdownTotal === min * 600;
+              return (
+                <View
+                  key={min}
+                  style={[styles.presetChip, active && styles.presetChipActive]}>
+                  <Text style={[styles.presetText, active && styles.presetTextActive]}>
+                    {min}m
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        ) : laps.length > 0 ? (
+          <View style={styles.lapsWrap}>
+            {laps.map((lap, idx) => (
+              <View key={`${lap}-${idx}`} style={styles.lapRow}>
+                <Text style={styles.lapIdx}>LAP {laps.length - idx}</Text>
+                <Text style={styles.lapVal}>{format(lap)}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        <Text style={styles.hint}>
+          {isCountdown
+            ? `Up/Down +/-1m   RW/FF +/-10s   Play/Pause preset (${activeMin}m)   Left/Right mode   OK ${running ? 'pause' : 'start'}   Menu reset`
+            : `OK ${running ? 'pause' : 'start'}   Play/Pause lap   Left/Right mode   Menu reset`}
+        </Text>
       </View>
     </View>
   );
@@ -178,36 +241,112 @@ export const App = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#121212',
+    backgroundColor: '#0e1118',
     alignItems: 'center',
     justifyContent: 'center',
+    padding: 36,
   },
   card: {
     alignItems: 'center',
     paddingVertical: 40,
     paddingHorizontal: 56,
-    backgroundColor: '#1e1e1e',
-    borderRadius: 22,
+    backgroundColor: '#181d29',
+    borderRadius: 24,
+    borderWidth: 2,
+    borderColor: '#273046',
+    minWidth: 780,
   },
-  badge: {
-    color: '#42a5f5',
-    fontSize: 20,
-    fontWeight: '600',
+  cardFinished: {
+    borderColor: '#ff5252',
+    backgroundColor: '#25161a',
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: 14,
+    marginBottom: 14,
+  },
+  modePill: {
+    paddingHorizontal: 20,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#212838',
+  },
+  modePillActive: {
+    backgroundColor: '#42a5f5',
+  },
+  modeText: {
+    color: '#8c99b2',
+    fontSize: 16,
+    fontWeight: '700',
     letterSpacing: 2,
-    marginBottom: 10,
-    textTransform: 'uppercase',
+  },
+  modeTextActive: {
+    color: '#0b1220',
   },
   time: {
     color: '#ffffff',
-    fontSize: 96,
-    fontWeight: '700',
+    fontSize: 104,
+    fontWeight: '800',
     fontFamily: 'monospace',
     marginVertical: 14,
   },
+  timeFinished: {
+    color: '#ff6b6b',
+  },
+  alertBanner: {
+    backgroundColor: '#ff5252',
+    paddingHorizontal: 22,
+    paddingVertical: 10,
+    borderRadius: 10,
+    marginBottom: 14,
+  },
+  alertText: {
+    color: '#ffffff',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  presetRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 16,
+  },
+  presetChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#222a3a',
+  },
+  presetChipActive: {
+    backgroundColor: '#ffb02e',
+  },
+  presetText: {
+    color: '#9aa7c0',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  presetTextActive: {
+    color: '#111622',
+  },
+  lapsWrap: {
+    width: '100%',
+    maxWidth: 420,
+    marginBottom: 14,
+    gap: 6,
+  },
+  lapRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    backgroundColor: '#212838',
+    borderRadius: 8,
+  },
+  lapIdx: {color: '#8c99b2', fontSize: 16, fontWeight: '700'},
+  lapVal: {color: '#f0f4ff', fontSize: 16, fontWeight: '700', fontFamily: 'monospace'},
   hint: {
-    color: '#9e9e9e',
-    fontSize: 17,
+    color: '#95a1b8',
+    fontSize: 16,
     textAlign: 'center',
-    marginTop: 4,
+    marginTop: 8,
   },
 });

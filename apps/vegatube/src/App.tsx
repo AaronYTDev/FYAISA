@@ -4,16 +4,12 @@
  * A minimal React Native for Vega shell that loads the official YouTube for
  * TVs web app (https://www.youtube.com/tv) in a Vega WebView and injects the
  * upstream TizenTube userscript (ad block, SponsorBlock, DeArrow, speed
- * controls, theming) at document-start via a small native-bridge shim.
+ * controls, theming) via a staggered native-bridge shim.
  *
  * VegaTube is the FYAISA example app: it proved out the Vega OS WebView
  * injection technique the hub is built on. It deliberately does not ship the
- * FYAISA (ElevSH) pairing client — ElevSH Files (apps/fileexplorer) is the
+ * FYAISA (ElevSH) pairing client - ElevSH Files (apps/fileexplorer) is the
  * reference app for that. See docs/HOMEBREW.md.
- *
- * This mirrors how TizenTube Standalone works on Samsung Tizen (a bare app
- * container around youtube.com/tv + script injection) and how TizenTube
- * Cobalt embeds the same userscript in Google's Cobalt runtime.
  */
 import {WebView} from '@amazon-devices/webview';
 import * as React from 'react';
@@ -45,13 +41,6 @@ import {
   TIZENTUBE_VERSION,
 } from './injection/injectionBundle.generated';
 
-/**
- * YouTube for TVs decides between its mobile/desktop/TV experiences from the
- * User-Agent. The Vega WebView's stock Chromium UA would get the wrong client,
- * so we present as the official YouTube for Android TV app, the exact same
- * UA string TizenTube Cobalt uses (see mods/features/userAgentSpoofing.js
- * upstream, including its `com.google.android.youtube.tv` aux field).
- */
 const TV_USER_AGENT =
   'Mozilla/5.0 (Linux arm64-v8a; Android 10) Cobalt/25.lts.30.1034958-gold ' +
   '(unlike Gecko) v8/8.8.278.17-jit gles Starboard/15, ' +
@@ -60,77 +49,34 @@ const TV_USER_AGENT =
 
 const YOUTUBE_TV_URL = 'https://www.youtube.com/tv';
 
-// Cold-start retry policy (see handleFailure).
 const MAX_AUTO_RETRIES = 4;
 const RETRY_BASE_DELAY_MS = 1500;
+const BACK_EXIT_WINDOW_MS = 1800;
+const CONTROL_BAR_TIMEOUT_MS = 6000;
+const OSD_TIMEOUT_MS = 1800;
 
-// Two Back presses inside this window exit to the launcher. YouTube TV cannot
-// report "nothing left to close" to native code, so a long press sequence at
-// the root of the guide needs a native escape hatch.
-const BACK_EXIT_WINDOW_MS = 2200;
-
-/**
- * True if the failing URL is the top-level document rather than a subresource.
- *
- * Vega's WebView onError does not distinguish frames, so we classify by URL:
- * main-frame navigations are to the YouTube app shell itself. Subresource
- * requests (InnerTube API, /api/lounge/*, googlevideo segments, trackers) all
- * live under deeper paths and are non-fatal.
- */
 const MAIN_FRAME_PATHS = ['/', '/tv'];
 
-/**
- * The Vega WebView bridge silently drops oversized injectJavaScript payloads:
- * a ~150 byte probe round-tripped through postMessage, while the 630 KB
- * TizenTube bundle was accepted without error and then never executed, which
- * is why no ad block and no settings category ever appeared.
- *
- * So we ship the script in small chunks that the page reassembles itself. Each
- * chunk is self-contained and order-independent: it stores its slice under an
- * index, bumps a counter, and the final chunk to land triggers the eval. That
- * avoids relying on IPC ordering.
- */
+// Stagger chunks in small batches so initial page hydration never freezes.
 const INJECTION_CHUNK_SIZE = 16 * 1024;
+const CHUNKS_PER_BATCH = 4;
+const BATCH_DELAY_MS = 15;
 
 const INJECTION_CHUNKS: string[] = (() => {
   const chunks: string[] = [];
   for (let i = 0; i < INJECTION_JS.length; i += INJECTION_CHUNK_SIZE) {
-    chunks.push(
-      INJECTION_JS.slice(i, i + INJECTION_CHUNK_SIZE),
-    );
+    chunks.push(INJECTION_JS.slice(i, i + INJECTION_CHUNK_SIZE));
   }
   return chunks;
 })();
 
 const INJECTION_CHUNK_COUNT = INJECTION_CHUNKS.length;
 
-/**
- * Stores one slice of the bundle. Order-independent: each chunk writes its
- * index and bumps a counter; a separate trigger script waits for the full set.
- */
 const buildChunkScript = (index: number): string =>
   'window.__TTV__=window.__TTV__||{n:0};' +
   `window.__TTV__[${index}]=${JSON.stringify(INJECTION_CHUNKS[index])};` +
   'window.__TTV__.n++;';
 
-/**
- * Assembles the stored slices and executes them, trying every viable strategy.
- *
- * YouTube's page defends against injected script in two independent ways:
- *   1. Trusted Types: `eval('...')` throws
- *      "Evaluating a string as JavaScript violates this document's Trusted Type
- *       assignment requirements."
- *   2. CSP `script-src-elem`: inserting an inline <script> fires a
- *      `securitypolicyviolation` and never executes.
- *
- * The gap between them is that Chrome accepts a *TrustedScript* in eval() when
- * it comes from a policy we create ourselves, and that call is not a CSP sink.
- * So: TT-aware eval first, then plain eval (for pages without TT, e.g. the Vega
- * Virtual Device), then an inline script (for pages without CSP).
- *
- * The trigger polls for the last chunk so a dropped/late chunk still resolves,
- * rather than leaving the bundle half-injected forever.
- */
 const buildTriggerScript = (total: number): string => `
 (function () {
   var P = function (m) {
@@ -160,7 +106,6 @@ const buildTriggerScript = (total: number): string => `
       } catch (_) {}
     }
 
-    // 1. Trusted Types-aware eval: not a CSP sink, so it survives both defenses.
     if (!ran && pol) {
       try {
         (0, eval)(pol.createScript(s));
@@ -168,7 +113,6 @@ const buildTriggerScript = (total: number): string => `
         P('[diag] ran via TT-aware eval');
       } catch (e) { P('[diag] TT eval failed: ' + e); }
     }
-    // 2. Plain eval, for pages that do not enforce Trusted Types.
     if (!ran) {
       try {
         (0, eval)(s);
@@ -176,7 +120,6 @@ const buildTriggerScript = (total: number): string => `
         P('[diag] ran via plain eval');
       } catch (e) { P('[diag] plain eval failed: ' + e); }
     }
-    // 3. Inline <script>, for pages without CSP.
     if (!ran) {
       try {
         var sc = document.createElement('script');
@@ -200,86 +143,51 @@ const buildTriggerScript = (total: number): string => `
       P('[diag] trigger timed out waiting for chunks (' +
         (window.__TTV__ ? window.__TTV__.n : 0) + '/' + ${total} + ')');
     }
-  }, 250);
+  }, 200);
 })();
 `;
 
 /**
- * Synthesized Back press, injected natively because the WebView drops Back.
- *
- * Primary path asks YouTube's own command executor to run POPUP_BACK, which is
- * exactly how TizenTube itself navigates back (resolveCommand's signalAction
- * cases), so YouTube closes overlays/menus/players through its normal path.
- * If the executor is not reachable we dispatch a bubbling Escape keydown,
- * which YouTube TV also treats as Back.
+ * Synthesized Back press. Sends a single Escape keydown/keyup (what YouTube TV
+ * maps to Back across player, overlays, Shorts, and menus) instead of firing
+ * POPUP_BACK + 2x Escape (which used to jump 2-3 screens at once).
  */
 const BACK_SCRIPT = `
 (function () {
-  var sent = 0;
-  function escape() {
+  try {
+    var target = document.activeElement || document.body || document;
+    ['keydown', 'keyup'].forEach(function (type) {
+      var ev = new KeyboardEvent(type, {
+        key: 'Escape', code: 'Escape', keyCode: 27, which: 27,
+        bubbles: true, cancelable: true
+      });
+      target.dispatchEvent(ev);
+    });
+  } catch (e) {
     try {
-      for (var i = 0; i < 2; i++) {
-        ['keydown', 'keyup'].forEach(function (type) {
-          var ev = new KeyboardEvent(type, {
-            key: 'Escape', code: 'Escape', keyCode: 27, which: 27,
-            bubbles: true, cancelable: true
-          });
-          document.dispatchEvent(ev);
-          sent++;
-        });
-      }
-      window.ReactNativeWebView && window.ReactNativeWebView.postMessage(
-        JSON.stringify({type: 'TT_LOG', message: '[diag] back via Escape (' + sent + ' events)'}));
-    } catch (e) {
       window.ReactNativeWebView && window.ReactNativeWebView.postMessage(
         JSON.stringify({type: 'TT_LOG', message: '[diag] back escape failed: ' + e}));
-    }
+    } catch (_) {}
   }
-  try {
-    var executor = null;
-    // YouTube TV exposes its command executor on the app element / polymer.
-    var app = document.querySelector('ytm-app, #app, ytd-app, [id="app"]');
-    if (app && app.commandExecutor) { executor = app.commandExecutor; }
-    if (!executor) {
-      // TizenTube patches the same accessor; reuse it if present.
-      var proto = Object.getPrototypeOf(app || {});
-      if (proto && proto.commandExecutor) { executor = proto.commandExecutor; }
-    }
-    if (executor && typeof executor.executeCommandAction === 'function') {
-      executor.executeCommandAction({ signalAction: { signal: 'POPUP_BACK' } });
-      window.ReactNativeWebView && window.ReactNativeWebView.postMessage(
-        JSON.stringify({type: 'TT_LOG', message: '[diag] back via POPUP_BACK'}));
-      // YouTube ignores POPUP_BACK when nothing is open; follow with Escape so
-      // route-level back (e.g. Shorts -> guide) still happens.
-      escape();
-      return;
-    }
-  } catch (e) {
-    window.ReactNativeWebView && window.ReactNativeWebView.postMessage(
-      JSON.stringify({type: 'TT_LOG', message: '[diag] back command failed: ' + e}));
-  }
-  escape();
 })();
 `;
 
-/**
- * Native-side playback controls. TizenTube's transport-button patch depends on
- * `window._yttv`, which the Vega WebView does not expose, so its speed/settings
- * row never appears. These scripts drive the player directly and work whether
- * or not the userscript's own buttons installed.
- */
-export type PlayerAction = 'toggle' | 'back10' | 'fwd10' | 'speed' | 'next' | 'settings';
+export type PlayerAction =
+  | 'toggle'
+  | 'back10'
+  | 'fwd10'
+  | 'speed'
+  | 'next'
+  | 'settings';
 
 const buildControlScript = (action: PlayerAction): string => `
 (function () {
-  var P = function (m) {
+  var post = function (obj) {
     try {
-      window.ReactNativeWebView && window.ReactNativeWebView.postMessage(
-        JSON.stringify({type: 'TT_LOG', message: m}));
+      window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify(obj));
     } catch (e) {}
   };
-  // YouTube TV keeps preview videos in the DOM. Pick the largest visible one,
-  // preferring the playing video, so controls hit the player and not a thumbnail.
+  var osd = function (text) { post({type: 'TT_OSD', text: text}); };
   var v = null;
   var bestScore = -1;
   var allVideos = document.querySelectorAll('video');
@@ -303,9 +211,10 @@ const buildControlScript = (action: PlayerAction): string => `
     return false;
   };
   var key = function (k, code, vk) {
+    var target = document.activeElement || document.body || document;
     ['keydown', 'keyup'].forEach(function (type) {
       try {
-        document.dispatchEvent(new KeyboardEvent(type, {
+        target.dispatchEvent(new KeyboardEvent(type, {
           key: k, code: code, keyCode: vk, which: vk,
           bubbles: true, cancelable: true
         }));
@@ -315,38 +224,59 @@ const buildControlScript = (action: PlayerAction): string => `
   switch ('${action}') {
     case 'toggle':
       if (v) {
-        if (v.paused) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
-        else v.pause();
-        P('[ctrl] play/pause');
-      } else { key('k', 'KeyK', 75); }
+        if (v.paused) {
+          var p = v.play();
+          if (p && p.catch) p.catch(function () {});
+          osd('Playing');
+        } else {
+          v.pause();
+          osd('Paused');
+        }
+      } else {
+        key('k', 'KeyK', 75);
+        osd('Play / Pause');
+      }
       break;
     case 'back10':
-      if (v) { v.currentTime = Math.max(0, v.currentTime - 10); P('[ctrl] -10s'); }
-      key('j', 'KeyJ', 74);
+      if (v) {
+        v.currentTime = Math.max(0, v.currentTime - 10);
+        osd('-10s');
+      } else {
+        key('j', 'KeyJ', 74);
+        osd('-10s');
+      }
       break;
     case 'fwd10':
-      if (v) { v.currentTime = Math.min(v.duration || 1e9, v.currentTime + 10); P('[ctrl] +10s'); }
-      key('l', 'KeyL', 76);
+      if (v) {
+        var maxT = isFinite(v.duration) && v.duration > 0 ? v.duration : 1e9;
+        v.currentTime = Math.min(maxT, v.currentTime + 10);
+        osd('+10s');
+      } else {
+        key('l', 'KeyL', 76);
+        osd('+10s');
+      }
       break;
     case 'speed':
       if (v) {
-        var rates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
+        var rates = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
         var cur = v.playbackRate || 1;
         var next = rates[0];
         for (var i = 0; i < rates.length; i++) {
           if (rates[i] > cur + 0.01) { next = rates[i]; break; }
         }
         v.playbackRate = next;
-        P('[ctrl] speed ' + next + 'x');
+        osd('Speed ' + next + 'x');
+      } else {
+        osd('No active video');
       }
       break;
     case 'next':
       if (!exec({signalAction: {signal: 'PLAYER_PLAY_NEXT'}})) key('n', 'KeyN', 78);
-      P('[ctrl] next');
+      osd('Next video');
       break;
     case 'settings':
       if (!exec({customAction: {action: 'TT_SETTINGS_SHOW'}})) key('s', 'KeyS', 83);
-      P('[ctrl] settings');
+      osd('TizenTube Settings');
       break;
     default:
       break;
@@ -354,110 +284,174 @@ const buildControlScript = (action: PlayerAction): string => `
 })();
 `;
 
-/** Pause hidden preview videos; they are the main source of Stick decode churn. */
+/**
+ * Zero-reflow preview video guard.
+ * Previous versions ran setInterval(..., 1500) calling getBoundingClientRect()
+ * on every <video>, forcing layout reflows during playback on Fire TV Stick.
+ * Here we use IntersectionObserver + a capture-phase 'play' listener so hidden
+ * thumbnail previews pause automatically with zero periodic polling.
+ */
 const PERF_SCRIPT = `
 (function () {
-  var iv = setInterval(function () {
-    try {
-      var vs = document.querySelectorAll('video');
-      for (var i = 0; i < vs.length; i++) {
-        var v = vs[i];
-        var r = v.getBoundingClientRect ? v.getBoundingClientRect() : {width: 0, height: 0, top: 0, left: 0, bottom: 0, right: 0};
-        var tiny = r.width < 80 || r.height < 45;
-        var offscreen = r.bottom <= 0 || r.right <= 0 ||
-          r.top >= (window.innerHeight || 0) || r.left >= (window.innerWidth || 0);
-        if ((tiny || offscreen) && !v.paused) { try { v.pause(); } catch (e) {} }
+  if (window.__VEGATUBE_PERF__) return;
+  window.__VEGATUBE_PERF__ = true;
+
+  var pauseIfPreview = function (v) {
+    if (!v || v.paused) return;
+    var w = v.offsetWidth || 0;
+    var h = v.offsetHeight || 0;
+    if ((w > 0 && w < 220) || (h > 0 && h < 120)) {
+      try { v.pause(); } catch (_) {}
+    }
+  };
+
+  document.addEventListener('play', function (ev) {
+    var t = ev && ev.target;
+    if (t && t.tagName === 'VIDEO') pauseIfPreview(t);
+  }, true);
+
+  if (typeof IntersectionObserver === 'function') {
+    var io = new IntersectionObserver(function (entries) {
+      for (var i = 0; i < entries.length; i++) {
+        var e = entries[i];
+        var v = e.target;
+        if (!v || v.paused) continue;
+        if (!e.isIntersecting || e.intersectionRatio < 0.1) {
+          try { v.pause(); } catch (_) {}
+        }
       }
-    } catch (e) {}
-  }, 1500);
-  window.addEventListener('pagehide', function () { clearInterval(iv); }, {once: true});
+    }, {threshold: [0, 0.1]});
+
+    var watchVideo = function (v) {
+      if (!v || v.__vtWatched) return;
+      v.__vtWatched = true;
+      try { io.observe(v); } catch (_) {}
+      pauseIfPreview(v);
+    };
+
+    var existing = document.querySelectorAll('video');
+    for (var i = 0; i < existing.length; i++) watchVideo(existing[i]);
+
+    if (typeof MutationObserver === 'function') {
+      var mo = new MutationObserver(function (muts) {
+        for (var i = 0; i < muts.length; i++) {
+          var added = muts[i].addedNodes;
+          for (var j = 0; j < added.length; j++) {
+            var n = added[j];
+            if (!n || n.nodeType !== 1) continue;
+            if (n.tagName === 'VIDEO') watchVideo(n);
+            else if (n.querySelectorAll) {
+              var inner = n.querySelectorAll('video');
+              for (var k = 0; k < inner.length; k++) watchVideo(inner[k]);
+            }
+          }
+        }
+      });
+      mo.observe(document.documentElement || document, {childList: true, subtree: true});
+      window.addEventListener('pagehide', function () {
+        try { mo.disconnect(); } catch (_) {}
+        try { io.disconnect(); } catch (_) {}
+      }, {once: true});
+    }
+  }
 })();
 `;
 
 const isMainFrameUrl = (url?: string): boolean => {
-  if (!url) {
-    // No URL reported; treat as a main-frame failure.
-    return true;
-  }
+  if (!url) return true;
   try {
     const {pathname} = new URL(url) as any;
     return MAIN_FRAME_PATHS.includes(pathname);
   } catch {
-    // Unparseable URL: be conservative and treat it as main-frame.
     return true;
   }
 };
 
-/**
- * TV focus ring, same treatment as the FYAISA app: a thick amber border plus
- * a glow so the selected control is obvious from the couch. focusBase keeps a
- * transparent border so focusing never shifts layout.
- */
-const focusRing = ({focused}: {focused: boolean}) =>
-  [styles.focusBase, focused && styles.focusedRing];
+const focusRing = ({focused}: {focused: boolean}) => [
+  styles.focusBase,
+  focused && styles.focusedRing,
+];
 
 export const App = () => {
   const webRef = useRef(null);
-  // Keep the splash screen up until YouTube has loaded (or errored).
   usePreventHideSplashScreen();
   const hideSplashScreenCallback = useHideSplashScreenCallback();
 
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pageLoaded, setPageLoaded] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(false);
+  const [osdText, setOsdText] = useState<string | null>(null);
 
-  // Track whether TizenTube has been injected for the current page session.
-  // YouTube TV is a single-page app: navigating between videos fires
-  // onNavigationStateChange without reloading the page. Re-injecting the
-  // script on every navigation is what makes every third video choppy — the
-  // players and ad-block hooks pile up and fight each other. Inject once per
-  // page load, reset on reload/error.
+  const initialLoadDoneRef = useRef(false);
+  const controlsVisibleRef = useRef(false);
   const injectedRef = useRef(false);
   const injectionReadyRef = useRef(false);
   const injectionAttemptRef = useRef(0);
   const injectionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const batchTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const controlBarTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const osdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Cold-start recovery. Right after a sideload the first launch can fail with
-  // net::ERR_FAILED while the app's network/renderer stack is still warming up
-  // (observed on a real Fire TV Stick HD). Retry the load a few times before
-  // giving up and showing the error screen.
   const autoRetryRef = useRef(0);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastBackRef = useRef(0);
+
+  const clearBatchTimers = useCallback(() => {
+    batchTimersRef.current.forEach(t => clearTimeout(t));
+    batchTimersRef.current = [];
+  }, []);
+
+  const showOsd = useCallback((text: string) => {
+    setOsdText(text);
+    if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
+    osdTimerRef.current = setTimeout(() => {
+      setOsdText(null);
+      osdTimerRef.current = null;
+    }, OSD_TIMEOUT_MS);
+  }, []);
+
+  const bumpControlBarTimer = useCallback(() => {
+    if (controlBarTimerRef.current) clearTimeout(controlBarTimerRef.current);
+    controlBarTimerRef.current = setTimeout(() => {
+      controlsVisibleRef.current = false;
+      setControlsVisible(false);
+      controlBarTimerRef.current = null;
+    }, CONTROL_BAR_TIMEOUT_MS);
+  }, []);
+
+  const setControls = useCallback(
+    (visible: boolean) => {
+      controlsVisibleRef.current = visible;
+      setControlsVisible(visible);
+      if (controlBarTimerRef.current) {
+        clearTimeout(controlBarTimerRef.current);
+        controlBarTimerRef.current = null;
+      }
+      if (visible) bumpControlBarTimer();
+    },
+    [bumpControlBarTimer],
+  );
 
   useEffect(() => {
     console.info(
       `[VegaTube] v${APP_VERSION} (TizenTube v${TIZENTUBE_VERSION} @ ${TIZENTUBE_COMMIT.slice(0, 12)})`,
     );
     return () => {
-      if (retryTimerRef.current) {
-        clearTimeout(retryTimerRef.current);
-      }
-      if (injectionTimerRef.current) {
-        clearTimeout(injectionTimerRef.current);
-      }
+      clearBatchTimers();
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      if (injectionTimerRef.current) clearTimeout(injectionTimerRef.current);
+      if (controlBarTimerRef.current) clearTimeout(controlBarTimerRef.current);
+      if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
     };
-  }, []);
+  }, [clearBatchTimers]);
 
-  /**
-   * Back handling.
-   *
-   * With `allowSystemKeyEvents` the Vega WebView delivers system keys ONLY to
-   * the web page and never to KeplerScript, which makes the native BackHandler
-   * unreachable. Worse, on OS 2.0 the WebView does not forward Back to the page
-   * either: instrumenting every keydown on a real Fire TV Stick HD logged 163
-   * arrow presses and 15 Enters but ZERO Back/ESC events across repeated
-   * presses, so Back was simply lost.
-   *
-   * So we run with allowSystemKeyEvents disabled (arrows/Enter still reach the
-   * page normally), catch Back natively, and synthesize the key events YouTube
-   * TV actually listens for: a 'POPUP_BACK' customAction via YouTube's own
-   * command executor, with a bubbling Escape keydown as the fallback. One Back
-   * is consumed; a second inside BACK_EXIT_WINDOW_MS falls through and lets the
-   * OS close the app from the root of the guide.
-   */
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      // Close native control strip first without leaking Back to YouTube.
+      if (controlsVisibleRef.current) {
+        setControls(false);
+        return true;
+      }
       const web = webRef.current as any;
       if (!web?.injectJavaScript) {
         return false;
@@ -469,126 +463,130 @@ export const App = () => {
       }
       lastBackRef.current = now;
       web.injectJavaScript(BACK_SCRIPT);
-      console.info('[VegaTube] Back -> POPUP_BACK (+ Escape)');
       return true;
     });
     return () => sub.remove();
-  }, []);
+  }, [setControls]);
 
-  /** Send one playback command to the page. */
-  const runControl = useCallback((action: PlayerAction) => {
-    const web = webRef.current as any;
-    if (!web?.injectJavaScript) return;
-    try {
-      web.injectJavaScript(buildControlScript(action));
-    } catch (err) {
-      console.warn('[VegaTube] control inject failed:', err);
-    }
-  }, []);
+  const runControl = useCallback(
+    (action: PlayerAction) => {
+      const web = webRef.current as any;
+      if (!web?.injectJavaScript) return;
+      try {
+        web.injectJavaScript(buildControlScript(action));
+        if (controlsVisibleRef.current) bumpControlBarTimer();
+      } catch (err) {
+        console.warn('[VegaTube] control inject failed:', err);
+      }
+    },
+    [bumpControlBarTimer],
+  );
 
-  /**
-   * Menu toggles a native control strip. It stays unmounted otherwise, so it
-   * cannot trap D-pad focus away from YouTube's own UI.
-   */
   useTVEventHandler(
     useCallback(
       (event: HWEvent) => {
         if (event.eventKeyAction !== 0) return;
         if (!pageLoaded || loadError) return;
-        if (event.eventType === 'menu') {
-          setControlsVisible(prev => !prev);
+        const type = event.eventType;
+        if (type === 'menu') {
+          setControls(!controlsVisibleRef.current);
+        } else if (type === 'playPause' || type === 'playpause') {
+          runControl('toggle');
+        } else if (type === 'fastForward') {
+          runControl('fwd10');
+        } else if (type === 'rewind') {
+          runControl('back10');
+        } else if (type === 'next') {
+          runControl('next');
+        } else if (
+          controlsVisibleRef.current &&
+          (type === 'dpadLeft' ||
+            type === 'dpadRight' ||
+            type === 'dpadUp' ||
+            type === 'dpadDown' ||
+            type === 'select')
+        ) {
+          bumpControlBarTimer();
         }
       },
-      [pageLoaded, loadError],
+      [pageLoaded, loadError, setControls, runControl, bumpControlBarTimer],
     ),
   );
 
-  /**
-   * Receive diagnostics from the injected prelude (window.ReactNativeWebView).
-   * These are the only in-page signals that reach native logs; the WebView's
-   * own console output is not forwarded to the device log, so this bridge is
-   * the sole way to confirm the injection actually executed.
-   */
-  const onMessage = useCallback((event: any) => {
-    const raw = event?.nativeEvent?.data;
-    if (!raw) {
-      return;
-    }
-    try {
-      const msg = JSON.parse(raw);
-      switch (msg.type) {
-        case 'TT_READY':
-          injectionReadyRef.current = true;
-          injectionAttemptRef.current = 0;
-          if (injectionTimerRef.current) {
-            clearTimeout(injectionTimerRef.current);
-            injectionTimerRef.current = null;
-          }
-          console.info(
-            `[VegaTube] injection ready (app v${msg.appVersion}, ` +
-              `TizenTube v${msg.ttVersion}, phase=${msg.phase ?? 'start'})`,
-          );
-          break;
-        case 'TT_LOG':
-          console.log(`[TizenTubeVega:web] ${msg.message}`);
-          break;
-        default:
-          break;
-      }
-    } catch (_) {
-      // Non-JSON payload from the page; ignore.
-    }
-  }, []);
+  const onMessage = useCallback(
+    (event: any) => {
+      const raw = event?.nativeEvent?.data;
+      if (!raw) return;
+      try {
+        const msg = JSON.parse(raw);
+        switch (msg.type) {
+          case 'TT_READY':
+            injectionReadyRef.current = true;
+            injectionAttemptRef.current = 0;
+            if (injectionTimerRef.current) {
+              clearTimeout(injectionTimerRef.current);
+              injectionTimerRef.current = null;
+            }
+            console.info(
+              `[VegaTube] injection ready (app v${msg.appVersion}, ` +
+                `TizenTube v${msg.ttVersion}, phase=${msg.phase ?? 'start'})`,
+            );
+            break;
+          case 'TT_OSD':
+            if (typeof msg.text === 'string' && msg.text) {
+              showOsd(msg.text);
+            }
+            break;
+          case 'TT_LOG':
+            console.log(`[TizenTubeVega:web] ${msg.message}`);
+            break;
+          default:
+            break;
+        }
+      } catch (_) {}
+    },
+    [showOsd],
+  );
 
-  /**
-   * Inject the TizenTube prelude + userscript into the loaded page.
-   *
-   * Vega OS 2.0 only runs injected scripts through `injectJavaScript`: the
-   * before-content-loaded prop never defined the TizenTube globals. Inject on
-   * every page load. The prelude sets a `window.__VEGATUBE__` sentinel, so
-   * re-running it can never double-install the patches.
-   */
   const injectTizenTube = useCallback(() => {
-    // Already confirmed ready for this page session — skip. The prelude sentinel
-    // makes re-runs no-ops; retrying here only covers dropped bridge chunks.
-    if (injectionReadyRef.current || injectedRef.current) {
-      return;
-    }
+    if (injectionReadyRef.current || injectedRef.current) return;
     const web = webRef.current as any;
     if (!web?.injectJavaScript) {
       console.warn('[VegaTube] injectJavaScript unavailable on this WebView');
       return;
     }
     try {
-      // Tiny probe first: proves the page->native bridge round-trips.
-      web.injectJavaScript(
-        'try{window.ReactNativeWebView&&window.ReactNativeWebView.postMessage(' +
-          'JSON.stringify({type:"TT_LOG",message:"[diag] probe ok"}))}catch(e){}',
-      );
-
-      // A dropped chunk used to leave the page with no settings/transport
-      // controls at all. Clear any partial state before (re)sending the set.
+      clearBatchTimers();
       web.injectJavaScript('window.__TTV__=undefined;true;');
-      INJECTION_CHUNKS.forEach((_, index) => {
-        web.injectJavaScript(buildChunkScript(index));
-      });
-      // Sent last: waits for every chunk to land, then executes.
-      web.injectJavaScript(buildTriggerScript(INJECTION_CHUNK_COUNT));
-      // Pause hidden preview videos; the Stick cannot decode a grid of them.
       web.injectJavaScript(PERF_SCRIPT);
+
+      // Dispatch chunks in staggered micro-batches so YouTube UI stays responsive.
+      const totalBatches = Math.ceil(INJECTION_CHUNK_COUNT / CHUNKS_PER_BATCH);
+      for (let b = 0; b < totalBatches; b++) {
+        const start = b * CHUNKS_PER_BATCH;
+        const end = Math.min(start + CHUNKS_PER_BATCH, INJECTION_CHUNK_COUNT);
+        const timer = setTimeout(() => {
+          const w = webRef.current as any;
+          if (!w?.injectJavaScript || injectionReadyRef.current) return;
+          for (let idx = start; idx < end; idx++) {
+            w.injectJavaScript(buildChunkScript(idx));
+          }
+          if (b === totalBatches - 1) {
+            w.injectJavaScript(buildTriggerScript(INJECTION_CHUNK_COUNT));
+          }
+        }, b * BATCH_DELAY_MS);
+        batchTimersRef.current.push(timer);
+      }
 
       injectedRef.current = true;
       const attempt = injectionAttemptRef.current + 1;
       injectionAttemptRef.current = attempt;
       console.info(
-        `[VegaTube] injected ${(INJECTION_JS.length / 1024).toFixed(0)} KB ` +
-          `of TizenTube script in ${INJECTION_CHUNK_COUNT} chunks ` +
-          `(${INJECTION_CHUNK_SIZE / 1024} KB each), attempt ${attempt}`,
+        `[VegaTube] queued ${(INJECTION_JS.length / 1024).toFixed(0)} KB ` +
+          `in ${INJECTION_CHUNK_COUNT} staggered chunks, attempt ${attempt}`,
       );
 
-      if (injectionTimerRef.current) {
-        clearTimeout(injectionTimerRef.current);
-      }
+      if (injectionTimerRef.current) clearTimeout(injectionTimerRef.current);
       if (attempt <= 2) {
         injectionTimerRef.current = setTimeout(() => {
           if (injectionReadyRef.current) return;
@@ -604,48 +602,45 @@ export const App = () => {
     } catch (err) {
       console.error('[VegaTube] injectJavaScript failed:', err);
     }
-  }, []);
+  }, [clearBatchTimers]);
 
   const onLoad = useCallback(
     (_event: WebViewNavigationEvent) => {
       console.info('[VegaTube] Page loading completed');
-      // A successful load resets the cold-start retry budget.
       autoRetryRef.current = 0;
+      initialLoadDoneRef.current = true;
       setLoadError(null);
       setPageLoaded(true);
-      // New page session: allow re-injection of TizenTube.
       injectedRef.current = false;
       injectionReadyRef.current = false;
       injectionAttemptRef.current = 0;
+      clearBatchTimers();
       if (injectionTimerRef.current) {
         clearTimeout(injectionTimerRef.current);
         injectionTimerRef.current = null;
       }
       lastBackRef.current = 0;
-      setControlsVisible(false);
+      setControls(false);
       hideSplashScreenCallback();
       injectTizenTube();
     },
-    [hideSplashScreenCallback, injectTizenTube],
+    [clearBatchTimers, hideSplashScreenCallback, injectTizenTube, setControls],
   );
 
   const onLoadStart = useCallback((_event: WebViewNavigationEvent) => {
     console.info('[VegaTube] Page loading started');
-    setPageLoaded(false);
+    // Only show the fullscreen black loading overlay on cold boot / manual retry,
+    // never on in-app SPA navigations.
+    if (!initialLoadDoneRef.current) {
+      setPageLoaded(false);
+    }
   }, []);
 
-  /**
-   * Shared failure handler: auto-reload with a short backoff while we still
-   * have retries left, otherwise surface the manual error screen.
-   *
-   * Only ever call this for MAIN-FRAME failures; see onError.
-   */
   const handleFailure = useCallback(
     (reason: string) => {
       console.error(`[VegaTube] ${reason}`);
-      // Never leave the splash screen up on failure.
       hideSplashScreenCallback();
-      // New page session on reload: allow re-injection.
+      clearBatchTimers();
       injectedRef.current = false;
       injectionReadyRef.current = false;
       injectionAttemptRef.current = 0;
@@ -654,7 +649,7 @@ export const App = () => {
         injectionTimerRef.current = null;
       }
       lastBackRef.current = 0;
-      setControlsVisible(false);
+      setControls(false);
 
       if (autoRetryRef.current < MAX_AUTO_RETRIES) {
         const attempt = autoRetryRef.current + 1;
@@ -663,9 +658,7 @@ export const App = () => {
           `[VegaTube] load failed (${reason}); auto-retry ${attempt}/${MAX_AUTO_RETRIES} in ${delay}ms`,
         );
         autoRetryRef.current = attempt;
-        if (retryTimerRef.current) {
-          clearTimeout(retryTimerRef.current);
-        }
+        if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
         retryTimerRef.current = setTimeout(() => {
           (webRef.current as any)?.reload();
         }, delay);
@@ -673,20 +666,12 @@ export const App = () => {
       }
       setLoadError(reason);
     },
-    [hideSplashScreenCallback],
+    [clearBatchTimers, hideSplashScreenCallback, setControls],
   );
 
   const onError = useCallback(
     ({nativeEvent: {code, url, description}}: WebViewErrorEvent) => {
-      // Vega's onError also fires for failed SUBRESOURCE requests (XHR/fetch),
-      // not just the main frame. YouTube's lounge-screen probe
-      // (/api/lounge/bc/test) reliably fails on this platform; treating it as
-      // a page failure caused an endless reload loop of a perfectly healthy
-      // page. Only react when the document itself failed to load.
       if (!isMainFrameUrl(url)) {
-        console.warn(
-          `[VegaTube] ignoring non-fatal subresource error (${code}: ${description})`,
-        );
         return;
       }
       handleFailure(`onError: (${code}: ${url}) ${description}`);
@@ -698,7 +683,6 @@ export const App = () => {
     ({
       nativeEvent: {url, statusCode: code, description, isMainFrame},
     }: WebViewHttpErrorEvent) => {
-      // Non-fatal for subresources; only surface main-frame failures.
       if (isMainFrame) {
         handleFailure(`onHttpError: (${code}: ${url}) ${description}`);
       }
@@ -707,14 +691,13 @@ export const App = () => {
   );
 
   const retry = useCallback(() => {
-    // Manual retry restores the full auto-retry budget.
     autoRetryRef.current = 0;
-    if (retryTimerRef.current) {
-      clearTimeout(retryTimerRef.current);
-    }
+    initialLoadDoneRef.current = false;
+    clearBatchTimers();
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
     setLoadError(null);
     setPageLoaded(false);
-    setControlsVisible(false);
+    setControls(false);
     injectedRef.current = false;
     injectionReadyRef.current = false;
     injectionAttemptRef.current = 0;
@@ -724,7 +707,7 @@ export const App = () => {
     }
     lastBackRef.current = 0;
     (webRef.current as any)?.reload();
-  }, []);
+  }, [clearBatchTimers, setControls]);
 
   return (
     <View style={styles.container}>
@@ -732,25 +715,14 @@ export const App = () => {
         ref={webRef}
         style={styles.webview}
         source={{uri: YOUTUBE_TV_URL}}
-        // Give the WebView focus immediately so the remote drives YouTube.
         hasTVPreferredFocus
         userAgent={TV_USER_AGENT}
         javaScriptEnabled
         domStorageEnabled
-        // Intentionally OFF. With it enabled the OS 2.0 WebView delivers keys
-        // only to the page and drops Back entirely: 163 arrow presses and 15
-        // Enters reached the page, zero Back presses did, across repeated
-        // attempts. Arrows/Enter still
-        // arrive with it off; Back is caught natively and forwarded via
-        // BACK_SCRIPT. See the BackHandler effect above.
         allowSystemKeyEvents={false}
-        // Off: the OS media session fights the page for decode/transport on
-        // the Stick and was part of the every-few-videos stutter loop.
         allowsDefaultMediaControl={false}
         mixedContentMode="compatibility"
-        // Allow the TV UI's autoplaying previews and normal playback.
         mediaPlaybackRequiresUserAction={false}
-        // Keep Google sign-in cookies working.
         thirdPartyCookiesEnabled
         onLoad={onLoad}
         onLoadStart={onLoadStart}
@@ -759,38 +731,53 @@ export const App = () => {
         onMessage={onMessage}
       />
 
+      {osdText && !loadError ? (
+        <View style={styles.osdWrap} pointerEvents="none">
+          <View style={styles.osdPill}>
+            <Text style={styles.osdText}>{osdText}</Text>
+          </View>
+        </View>
+      ) : null}
+
       {controlsVisible && !loadError ? (
         <View style={styles.controlBar}>
-          {([
-            ['toggle', 'Play/Pause'],
-            ['back10', 'Back 10s'],
-            ['fwd10', 'Fwd 10s'],
-            ['speed', 'Speed'],
-            ['next', 'Next'],
-            ['settings', 'Settings'],
-          ] as Array<[PlayerAction, string]>).map(([action, label], index) => (
+          <View style={styles.controlRow}>
+            {(
+              [
+                ['toggle', 'Play / Pause'],
+                ['back10', '-10s'],
+                ['fwd10', '+10s'],
+                ['speed', 'Speed'],
+                ['next', 'Next'],
+                ['settings', 'TT Settings'],
+              ] as Array<[PlayerAction, string]>
+            ).map(([action, label], index) => (
+              <KeplerPressable
+                key={action}
+                hasTVPreferredFocus={index === 0}
+                onPress={() => runControl(action)}
+                style={state => [styles.controlButton, focusRing(state)]}>
+                <Text style={styles.controlButtonText}>{label}</Text>
+              </KeplerPressable>
+            ))}
             <KeplerPressable
-              key={action}
-              hasTVPreferredFocus={index === 0}
-              onPress={() => runControl(action)}
-              style={state => [styles.controlButton, focusRing(state)]}>
-              <Text style={styles.controlButtonText}>{label}</Text>
+              onPress={() => setControls(false)}
+              style={state => [styles.controlButton, styles.closeButton, focusRing(state)]}>
+              <Text style={styles.controlButtonText}>Close</Text>
             </KeplerPressable>
-          ))}
-          <KeplerPressable
-            onPress={() => setControlsVisible(false)}
-            style={state => [styles.controlButton, focusRing(state)]}>
-            <Text style={styles.controlButtonText}>Hide (Menu)</Text>
-          </KeplerPressable>
+          </View>
+          <Text style={styles.controlHint}>
+            Tip: Remote Play/Pause, Rewind (-10s), and Fast-Forward (+10s) work directly anytime
+          </Text>
         </View>
       ) : null}
 
       {loadError && (
         <View style={styles.overlay}>
-          <Text style={styles.errorTitle}>Couldn’t load YouTube</Text>
+          <Text style={styles.errorTitle}>Couldn't load YouTube</Text>
           <Text style={styles.errorText}>{loadError}</Text>
           <Text style={styles.errorHint}>
-            Check the Fire TV’s network connection, then retry.
+            Check the Fire TV's network connection, then retry.
           </Text>
           <KeplerPressable
             hasTVPreferredFocus
@@ -804,37 +791,71 @@ export const App = () => {
       {!loadError && !pageLoaded && (
         <View style={styles.loadingOverlay} pointerEvents="none">
           <ActivityIndicator size="large" color="#ffffff" />
-          <Text style={styles.loadingText}>Loading VegaTube…</Text>
+          <Text style={styles.loadingText}>Loading VegaTube...</Text>
         </View>
       )}
-
     </View>
   );
 };
 
-// Styles for layout, which are necessary for proper focus behavior
 const styles = StyleSheet.create({
   container: {flex: 1, backgroundColor: '#000000'},
   webview: {flex: 1, backgroundColor: '#000000'},
+  osdWrap: {
+    position: 'absolute',
+    top: 32,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  osdPill: {
+    backgroundColor: 'rgba(12, 16, 24, 0.88)',
+    borderColor: 'rgba(255, 176, 46, 0.65)',
+    borderWidth: 1.5,
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  osdText: {
+    color: '#ffffff',
+    fontSize: 20,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
   controlBar: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
+    alignItems: 'center',
+    paddingHorizontal: 28,
+    paddingTop: 18,
+    paddingBottom: 22,
+    backgroundColor: 'rgba(10, 12, 18, 0.88)',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.12)',
+  },
+  controlRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     justifyContent: 'center',
-    gap: 14,
-    padding: 24,
-    backgroundColor: 'rgba(0,0,0,0.78)',
+    gap: 12,
   },
   controlButton: {
     paddingHorizontal: 20,
     paddingVertical: 12,
-    backgroundColor: '#222',
+    backgroundColor: '#1f2430',
     borderRadius: 8,
   },
+  closeButton: {
+    backgroundColor: '#2d2024',
+  },
   controlButtonText: {color: '#fff', fontSize: 17, fontWeight: '600'},
+  controlHint: {
+    marginTop: 10,
+    color: '#9aa4b8',
+    fontSize: 14,
+  },
   loadingOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#000000',
@@ -874,16 +895,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 32,
     paddingVertical: 12,
     backgroundColor: '#cc0000',
-    borderRadius: 4,
+    borderRadius: 6,
   },
   retryText: {
     color: '#ffffff',
     fontSize: 18,
   },
-
-  /** Transparent base border so the focus ring never shifts layout.
-   *  alignSelf keeps the pressable (and thus the ring) tight around the
-   *  inner button. */
   focusBase: {
     alignSelf: 'flex-start',
     borderWidth: 3,

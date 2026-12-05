@@ -35,31 +35,76 @@
       "requiresNetwork": true,
       "drm": false,
       "status": "stable",
-      "version": "2.0.0",
-      "updated": "2026-11-18",
+      "version": "2.1.0",
+      "updated": "2026-12-05",
       "install": {
         "kind": "vpkg-release",
         "release": "https://api.github.com/repos/AaronYTDev/FYAISA/releases",
-        "note": "No prebuilt .vpkg is published in v2.0.0. Build from source with the Vega SDK: ./scripts/install-hub.sh, or from installer/: npm install && npm run build:release && vega device install-app --dir . -b Release."
+        "note": "Build from source with the Vega SDK: ./scripts/install-hub.sh, or run ./fyaisa setup for one-command setup and background service mode."
       },
       "notes": [
         "The FYAISA hub app itself. Update it from here.",
-        "Opens with a short wordmark intro: the letters spread out and spell out what the acronym means. Any remote press skips it.",
-        "ElevSH gets a Discover button: with `fyaisa connect --lan` running, the hub finds your computer through a reverse tunnel \u2014 no IP to type on the D-pad.",
-        "Power Tools gains a de-bloater: tick preinstalled apps you never use \u2014 a preset covers the usual suspects \u2014 and remove them over ElevSH.",
-        "App details gain Open on Fire TV and Uninstall buttons: launch a homebrew app, or remove it with a two-tap confirm \u2014 no terminal needed.",
-        "The address box still opens pre-filled with 192.168. as a manual fallback; pasted addresses and hostnames are normalised.",
-        "2.0.0: first-run guidance and plain-language ElevSH help; 13 themes including Cyberpunk, Matrix and High Contrast; static focus, press and disabled states; screenshot previews when entries publish them; in-hub hub update notices.",
-        "2.0.0: `fyaisa connect --lan` no longer needs the Vega CLI in PATH, opens the firewall port, and prints the exact address to pair from.",
+        "2.1.0: Remote Button Remapper lets you map Fire TV remote app buttons (YouTube, Netflix, Disney+, Paramount+, Spotify, Amazon Music) to open VegaTube, Cinevega, or any FYAISA app.",
+        "2.1.0: 4-step interactive first-time tutorial walkthrough (can also be replayed from About).",
+        "2.1.0: Category filter tabs (All, Media, Games, Tools, Installed) and live ElevSH connection status badge in the header.",
+        "2.1.0: Background service mode (`fyaisa service install`) and automatic background discovery + auto-approve pairing so you don't have to manually type IPs or codes.",
+        "Power Tools includes a de-bloater, app launcher, running app manager, command runner, and device info.",
         "Requires Developer Mode on the Fire TV; not installable from the Amazon Appstore."
       ]
     },
     {
-      "id": "app.fyaisa.scoreboard.main",
-      "name": "Couch Scoreboard",
-      "summary": "Two-team scorekeeper for board games and couch tournaments. Fully offline.",
-      "description": "Couch Scoreboard is a pure React Native scorekeeper for Vega OS Fire TV devices. Pick a team with the D-pad, add or remove points with the remote, and set an optional winning target. No WebView, no network, no sign-in.",
-      "path": "apps/scoreboard",
+      "id": "app.vegatube.main",
+      "name": "VegaTube",
+      "summary": "Ad-free, sponsor-free YouTube for Vega OS Fire TV Sticks.",
+      "description": "Runs the official YouTube for TVs web app (youtube.com/tv) in a Vega WebView and injects the TizenTube userscript at document start, giving ad blocking, SponsorBlock, DeArrow, speed controls and themes on devices that cannot run the Android APK. Formerly TizenTube Vega; VegaTube is the reference app for the hub's WebView injection technique.",
+      "path": "apps/vegatube",
+      "patch": {
+        "for": "com.amazon.firetv.youtube.main",
+        "name": "YouTube"
+      },
+      "license": "GPL-3.0-only",
+      "author": "FYAISA contributors",
+      "homepage": "https://github.com/reisxd/TizenTube",
+      "minOsVersion": "1.2",
+      "targetOsVersion": "1.2",
+      "architectures": [
+        "armv7",
+        "aarch64",
+        "x86_64"
+      ],
+      "tags": [
+        "youtube",
+        "adblock",
+        "sponsorblock",
+        "webview",
+        "media"
+      ],
+      "containsAds": false,
+      "requiresNetwork": true,
+      "drm": true,
+      "status": "stable",
+      "version": "1.4.0",
+      "updated": "2026-12-05",
+      "install": {
+        "kind": "vpkg-release",
+        "release": "https://api.github.com/repos/AaronYTDev/FYAISA/releases",
+        "note": "Build from source with the Vega SDK: fyaisa install app.vegatube.main, or remap it to a remote button with fyaisa remap app.vegatube.main --to youtube."
+      },
+      "notes": [
+        "Contains a vendored copy of the TizenTube userscript (GPL-3.0); upstream credits live in the repos.",
+        "1.4.0: Fixed frame stutter by replacing the 1.5s getBoundingClientRect loop with a zero-reflow IntersectionObserver and capture-phase play listener.",
+        "1.4.0: Fixed double-seeking on +/-10s buttons and triple-escape firing on the Back button.",
+        "1.4.0: Wired physical remote media buttons (Play/Pause, Rewind, Fast-Forward, Next) directly to playback with an on-screen OSD toast, plus auto-hiding Menu control bar.",
+        "1.4.0: Staggered userscript chunk injection so the UI thread never freezes during boot.",
+        "Requires Developer Mode on the Fire TV; not installable from the Amazon Appstore."
+      ]
+    },
+    {
+      "id": "app.cinevega.main",
+      "name": "Cinevega",
+      "summary": "Movies and TV streaming with a native TV interface. TMDB metadata, VidSrc playback.",
+      "description": "Cinevega is a native React Native streaming app for Vega OS Fire TV Sticks. Browse trending, popular movies and TV shows with full TMDB metadata (posters, overviews, ratings), search, and play through VidSrc. No WebView browsing, no captchas, no sign-up. D-pad navigable interface designed for the couch.",
+      "path": "apps/cinevega",
       "license": "GPL-3.0-only",
       "author": "FYAISA contributors",
       "homepage": "https://github.com/AaronYTDev/FYAISA",
@@ -71,10 +116,55 @@
         "x86_64"
       ],
       "tags": [
-        "scoreboard",
-        "scores",
+        "movies",
+        "tv",
+        "streaming",
+        "tmdb",
+        "vidsrc",
+        "media",
+        "native"
+      ],
+      "containsAds": false,
+      "requiresNetwork": true,
+      "drm": false,
+      "status": "stable",
+      "version": "1.0.5",
+      "updated": "2026-12-05",
+      "install": {
+        "kind": "vpkg-release",
+        "release": "https://api.github.com/repos/AaronYTDev/FYAISA/releases",
+        "note": "Build from source with the Vega SDK: fyaisa install app.cinevega.main, or map it to your Netflix button with fyaisa remap app.cinevega.main --to netflix."
+      },
+      "notes": [
+        "Native React Native frontend with TMDB metadata and VidSrc playback.",
+        "VidSrc mirror fallbacks (vidsrc.to, .cc, .xyz, .pro, .net) automatically try the next domain if one goes down.",
+        "1.0.4: D-pad cursor overlay in the player; OK clicks at the pointer.",
+        "1.0.5: Fixed persistent TMDB disk caching on Vega OS by writing flat /data/cv_cache_*.json files and clearing existing entries before writing.",
+        "Requires Developer Mode on the Fire TV; not installable from the Amazon Appstore."
+      ]
+    },
+    {
+      "id": "app.fyaisa.blockdrop.main",
+      "name": "BlockDrop",
+      "summary": "Falling-block arcade puzzle game built natively for the Fire TV remote. Fully offline.",
+      "description": "BlockDrop is a 10x20 falling-block puzzle game written in pure React Native for Vega OS Fire TV devices. Features 7 tetromino pieces, ghost piece landing preview, hold piece queue, next piece preview, combo and multi-line scoring, level speed progression, and a 2-player couch versus score target mode. Runs 100% offline with zero WebViews.",
+      "path": "apps/blockdrop",
+      "license": "GPL-3.0-only",
+      "author": "FYAISA contributors",
+      "homepage": "https://github.com/AaronYTDev/FYAISA",
+      "minOsVersion": "1.2",
+      "targetOsVersion": "1.2",
+      "architectures": [
+        "armv7",
+        "aarch64",
+        "x86_64"
+      ],
+      "tags": [
+        "blockdrop",
+        "blocks",
+        "puzzle",
+        "arcade",
         "game",
-        "utility",
         "offline",
         "native"
       ],
@@ -83,16 +173,103 @@
       "drm": false,
       "status": "stable",
       "version": "1.0.0",
-      "updated": "2026-11-18",
+      "updated": "2026-12-05",
       "install": {
         "kind": "vpkg-release",
         "release": "https://api.github.com/repos/AaronYTDev/FYAISA/releases",
-        "note": "No prebuilt .vpkg is published in v2.0.0. Build from source with the Vega SDK: fyaisa install app.fyaisa.scoreboard.main, or from apps/scoreboard: npm install && npm run build:release && vega device install-app --dir . -b Release."
+        "note": "Build from source with the Vega SDK: fyaisa install app.fyaisa.blockdrop.main."
       },
       "notes": [
-        "Pure React Native \u2014 no WebView, no network, works fully offline.",
-        "D-pad up/down picks a team, left/right adjusts the score, OK adds a point, Menu resets, Play/Pause cycles the winning target.",
-        "Large score display designed for ten-foot viewing.",
+        "Pure React Native: no WebView, no network, works 100% offline.",
+        "D-pad Left/Right moves, Up or OK rotates clockwise, Down soft-drops, Play/Pause hard-drops, Fast-Forward or Rewind holds the active piece, Menu pauses.",
+        "Includes ghost piece preview, hold slot, level progression, and local high score tracking.",
+        "Requires Developer Mode on the Fire TV; not installable from the Amazon Appstore."
+      ]
+    },
+    {
+      "id": "app.fyaisa.neonbreak.main",
+      "name": "NeonBreak",
+      "summary": "60fps synthwave brick breaker arcade game with power-ups and 5 stages. Fully offline.",
+      "description": "NeonBreak is a native 60fps retro brick breaker arcade game for Vega OS Fire TV Sticks. Steer the paddle with the D-pad, launch the ball with OK, and smash through 5 custom stages featuring armored multi-hit bricks, unbreakable barriers, and falling power-up capsules (Wide Paddle, Slow Ball, Extra Life, and Laser Score Bonus).",
+      "path": "apps/neonbreak",
+      "license": "GPL-3.0-only",
+      "author": "FYAISA contributors",
+      "homepage": "https://github.com/AaronYTDev/FYAISA",
+      "minOsVersion": "1.2",
+      "targetOsVersion": "1.2",
+      "architectures": [
+        "armv7",
+        "aarch64",
+        "x86_64"
+      ],
+      "tags": [
+        "neonbreak",
+        "breakout",
+        "arkanoid",
+        "arcade",
+        "game",
+        "offline",
+        "native"
+      ],
+      "containsAds": false,
+      "requiresNetwork": false,
+      "drm": false,
+      "status": "stable",
+      "version": "1.0.0",
+      "updated": "2026-12-05",
+      "install": {
+        "kind": "vpkg-release",
+        "release": "https://api.github.com/repos/AaronYTDev/FYAISA/releases",
+        "note": "Build from source with the Vega SDK: fyaisa install app.fyaisa.neonbreak.main."
+      },
+      "notes": [
+        "Pure React Native: no WebView, no network, works 100% offline.",
+        "D-pad Left/Right moves the paddle, Up/Down adjusts paddle speed sensitivity, OK launches the ball, Play/Pause pauses, Menu restarts.",
+        "5 distinct brick layouts with multi-hit armor and power-up drops.",
+        "Requires Developer Mode on the Fire TV; not installable from the Amazon Appstore."
+      ]
+    },
+    {
+      "id": "app.fyaisa.ambient.main",
+      "name": "VegaClock",
+      "summary": "Living-room TV clock, Pomodoro focus timer, and OLED burn-in safe screensaver. Fully offline.",
+      "description": "VegaClock turns your Fire TV into a clean ten-foot ambient clock and focus dashboard. Switch between 4 color themes (Midnight Ember, Cyber Mint, OLED Pure Black, Synthwave Sunset), toggle 12h/24h time and seconds display, run a built-in 25m/5m Pomodoro focus timer, and protect OLED panels with automatic 60-second pixel-shift burn-in prevention.",
+      "path": "apps/ambient",
+      "license": "GPL-3.0-only",
+      "author": "FYAISA contributors",
+      "homepage": "https://github.com/AaronYTDev/FYAISA",
+      "minOsVersion": "1.2",
+      "targetOsVersion": "1.2",
+      "architectures": [
+        "armv7",
+        "aarch64",
+        "x86_64"
+      ],
+      "tags": [
+        "clock",
+        "ambient",
+        "screensaver",
+        "pomodoro",
+        "utility",
+        "tool",
+        "offline",
+        "native"
+      ],
+      "containsAds": false,
+      "requiresNetwork": false,
+      "drm": false,
+      "status": "stable",
+      "version": "1.0.0",
+      "updated": "2026-12-05",
+      "install": {
+        "kind": "vpkg-release",
+        "release": "https://api.github.com/repos/AaronYTDev/FYAISA/releases",
+        "note": "Build from source with the Vega SDK: fyaisa install app.fyaisa.ambient.main."
+      },
+      "notes": [
+        "Pure React Native: no WebView, no network, works 100% offline.",
+        "D-pad Left/Right cycles themes, Up toggles 12h/24h format, Down toggles seconds display, OK starts/pauses the Pomodoro focus timer, Menu hides the bottom HUD for a clean screensaver.",
+        "Automatic pixel-shift every 60 seconds prevents static image retention on OLED TVs.",
         "Requires Developer Mode on the Fire TV; not installable from the Amazon Appstore."
       ]
     },
@@ -100,7 +277,7 @@
       "id": "app.fyaisa.g2048.main",
       "name": "2048",
       "summary": "The sliding-tile puzzle, fully offline and driven by the D-pad.",
-      "description": "2048 is a fully offline sliding-tile puzzle for Vega OS Fire TV devices. D-pad slides tiles, OK starts a new game, Menu undoes the last move, and Back quits. All board rendering and tile art are local; nothing is downloaded after install.",
+      "description": "2048 is a fully offline sliding-tile puzzle for Vega OS Fire TV devices. D-pad slides tiles, Menu undoes the last move, double-tap OK starts a new game mid-match, and Back quits. All board rendering and tile art are local; nothing is downloaded after install.",
       "path": "apps/g2048",
       "license": "GPL-3.0-only",
       "author": "FYAISA contributors",
@@ -123,17 +300,17 @@
       "requiresNetwork": false,
       "drm": false,
       "status": "stable",
-      "version": "1.0.0",
-      "updated": "2026-11-18",
+      "version": "1.1.0",
+      "updated": "2026-12-05",
       "install": {
         "kind": "vpkg-release",
         "release": "https://api.github.com/repos/AaronYTDev/FYAISA/releases",
-        "note": "No prebuilt .vpkg is published in v2.0.0. Build from source with the Vega SDK: fyaisa install app.fyaisa.g2048.main, or from apps/g2048: npm install && npm run build:release && vega device install-app --dir . -b Release."
+        "note": "Build from source with the Vega SDK: fyaisa install app.fyaisa.g2048.main."
       },
       "notes": [
-        "Pure React Native \u2014 no WebView, no network, works fully offline.",
-        "D-pad slides, OK starts a new game, Menu undoes the last move (20-step history).",
-        "Local board and scoring; no account and no downloaded assets.",
+        "Pure React Native: no WebView, no network, works fully offline.",
+        "D-pad slides, Menu undoes the last move (20-step history), Back quits.",
+        "1.1.0: Accidental OK presses no longer wipe an active game (requires double-tap confirmation mid-game), added Best Score, Max Tile, move counter, and dynamic font scaling for 4-digit tiles.",
         "Requires Developer Mode on the Fire TV; not installable from the Amazon Appstore."
       ]
     },
@@ -141,7 +318,7 @@
       "id": "app.tvtimer.main",
       "name": "TV Timer",
       "summary": "Stopwatch and countdown timer for your Fire TV. Works fully offline, driven by the remote.",
-      "description": "TV Timer is a stopwatch and a countdown timer in one app for Vega OS Fire TV Sticks. Pure React Native UI \u2014 no WebView, no network, nothing to sign in to. The remote drives it: D-pad switches mode and adjusts minutes, OK starts and stops, Menu resets, Back quits. Great for cooking timers, workout rests, or anything you want to time from the couch.",
+      "description": "TV Timer is a stopwatch and a countdown timer in one app for Vega OS Fire TV Sticks. Pure React Native UI with no WebView, no network, and nothing to sign in to. The remote drives it: D-pad switches mode and adjusts duration, quick presets jump to common times, OK starts and stops, Play/Pause records lap splits, Menu resets, and Back quits.",
       "path": "apps/tvtimer",
       "license": "GPL-3.0-only",
       "author": "FYAISA contributors",
@@ -158,6 +335,7 @@
         "stopwatch",
         "countdown",
         "utility",
+        "tool",
         "offline",
         "native"
       ],
@@ -165,17 +343,17 @@
       "requiresNetwork": false,
       "drm": false,
       "status": "stable",
-      "version": "1.0.1",
-      "updated": "2026-11-18",
+      "version": "1.1.0",
+      "updated": "2026-12-05",
       "install": {
         "kind": "vpkg-release",
         "release": "https://api.github.com/repos/AaronYTDev/FYAISA/releases",
-        "note": "No prebuilt .vpkg is published in v2.0.0. Build from source with the Vega SDK: fyaisa install app.tvtimer.main, or from apps/tvtimer: npm install && npm run build:release && vega device install-app --dir . -b Release."
+        "note": "Build from source with the Vega SDK: fyaisa install app.tvtimer.main."
       },
       "notes": [
-        "Pure React Native \u2014 no WebView, no network, works fully offline.",
-        "D-pad switches mode and adjusts minutes, OK starts/stops, Menu resets, Back quits.",
-        "1.0.1: timer state and remote input handling fixed.",
+        "Pure React Native: no WebView, no network, works fully offline.",
+        "1.1.0: Switching between Stopwatch and Countdown now remembers your custom countdown duration instead of resetting to 5:00.",
+        "1.1.0: Added quick presets (1m, 3m, 5m, 10m, 15m, 30m), +/-10s fine adjustments on Rewind/Fast-Forward, stopwatch lap split history on Play/Pause, and a visual TIME'S UP banner.",
         "Requires Developer Mode on the Fire TV; not installable from the Amazon Appstore."
       ]
     },
@@ -210,102 +388,11 @@
       "install": {
         "kind": "vpkg-release",
         "release": "https://api.github.com/repos/AaronYTDev/FYAISA/releases",
-        "note": "No prebuilt .vpkg is published in v2.0.0. Build from source with the Vega SDK: fyaisa install app.smb.main, or from apps/smb: npm install && npm run build:release && vega device install-app --dir . -b Release."
+        "note": "Build from source with the Vega SDK: fyaisa install app.smb.main."
       },
       "notes": [
         "Super Mario Bros NES emulator (jsnes). Downloads the ROM from an external host on first launch (no ROM bundled).",
         "1.0.1: invalid manifest service removed and catalog note corrected.",
-        "Requires Developer Mode on the Fire TV; not installable from the Amazon Appstore."
-      ]
-    },
-    {
-      "id": "app.cinevega.main",
-      "name": "Cinevega",
-      "summary": "Movies and TV streaming with a native TV interface. TMDB metadata, VidSrc playback.",
-      "description": "Cinevega is a native React Native streaming app for Vega OS Fire TV Sticks. Browse trending, popular movies and TV shows with full TMDB metadata (posters, overviews, ratings), search, and play through VidSrc. No WebView browsing, no captchas, no sign-up. D-pad navigable interface designed for the couch.",
-      "path": "apps/cinevega",
-      "license": "GPL-3.0-only",
-      "author": "FYAISA contributors",
-      "homepage": "https://github.com/AaronYTDev/FYAISA",
-      "minOsVersion": "1.2",
-      "targetOsVersion": "1.2",
-      "architectures": [
-        "armv7",
-        "aarch64",
-        "x86_64"
-      ],
-      "tags": [
-        "movies",
-        "tv",
-        "streaming",
-        "tmdb",
-        "vidsrc",
-        "native"
-      ],
-      "containsAds": false,
-      "requiresNetwork": true,
-      "drm": false,
-      "status": "stable",
-      "version": "1.0.4",
-      "updated": "2026-11-18",
-      "install": {
-        "kind": "vpkg-release",
-        "release": "https://api.github.com/repos/AaronYTDev/FYAISA/releases",
-        "note": "No prebuilt .vpkg is published in v2.0.0. Build from source with the Vega SDK: fyaisa install app.cinevega.main, or from apps/cinevega: npm install && npm run build:release && vega device install-app --dir . -b Release."
-      },
-      "notes": [
-        "Native React Native frontend with TMDB metadata and VidSrc playback.",
-        "Fixed: declares com.amazon.network.service so TMDB and VidSrc can be reached.",
-        "Fixed: VidSrc mirror fallbacks (vidsrc.to, .cc, .xyz, .pro, .net) \u2014 if one domain dies, the app tries the next.",
-        "1.0.2: mirror failover hardened and lockfile aligned.",
-        "1.0.3: D-pad cursor in the player, OK clicks the page instead of exiting, chrome auto-hides on playback, ElevSH host prefilled with 192.168.",
-        "1.0.4: cursor is now a visible native overlay (on by default) driven by the D-pad; OK clicks exactly where the pointer is.",
-        "Requires Developer Mode on the Fire TV; not installable from the Amazon Appstore."
-      ]
-    },
-    {
-      "id": "app.vegatube.main",
-      "name": "VegaTube",
-      "summary": "Ad-free, sponsor-free YouTube for Vega OS Fire TV Sticks.",
-      "description": "Runs the official YouTube for TVs web app (youtube.com/tv) in a Vega WebView and injects the TizenTube userscript at document start, giving ad blocking, SponsorBlock, DeArrow, speed controls and themes on devices that cannot run the Android APK. Formerly TizenTube Vega; VegaTube is the reference app for the hub's WebView injection technique (it ships without the ElevSH pairing client \u2014 ElevSH Files has that).",
-      "path": "apps/vegatube",
-      "patch": {
-        "for": "com.amazon.firetv.youtube.main",
-        "name": "YouTube"
-      },
-      "license": "GPL-3.0-only",
-      "author": "FYAISA contributors",
-      "homepage": "https://github.com/reisxd/TizenTube",
-      "minOsVersion": "1.2",
-      "targetOsVersion": "1.2",
-      "architectures": [
-        "armv7",
-        "aarch64",
-        "x86_64"
-      ],
-      "tags": [
-        "youtube",
-        "adblock",
-        "sponsorblock",
-        "webview",
-        "media"
-      ],
-      "containsAds": false,
-      "requiresNetwork": true,
-      "drm": true,
-      "status": "stable",
-      "version": "1.3.2",
-      "updated": "2026-11-18",
-      "install": {
-        "kind": "vpkg-release",
-        "release": "https://api.github.com/repos/AaronYTDev/FYAISA/releases",
-        "note": "No prebuilt .vpkg is published in v2.0.0. Build from source with the Vega SDK: fyaisa install app.vegatube.main, or from apps/vegatube: npm install && npm run build:release && vega device install-app --dir . -b Release."
-      },
-      "notes": [
-        "Contains a vendored copy of the TizenTube userscript (GPL-3.0); upstream credits live in the repos.",
-        "Updates install on the TV via `fyaisa update app.vegatube.main` (no in-app pairing); the ElevSH client lives in ElevSH Files.",
-        "1.3.1: invalid manifest services removed and install script aligned with the Vega SDK.",
-        "1.3.2: native Menu control strip (play/pause, \u00b110s, speed, next, settings) that works without TizenTube's transport patch; injection retries dropped chunks; hidden preview videos paused and OS media control disabled to cut stutter; invalid Vega 1.2 module dependency removed.",
         "Requires Developer Mode on the Fire TV; not installable from the Amazon Appstore."
       ]
     },
@@ -329,6 +416,8 @@
         "files",
         "explorer",
         "elevsh",
+        "tool",
+        "utility",
         "file manager"
       ],
       "containsAds": false,
@@ -340,12 +429,12 @@
       "install": {
         "kind": "vpkg-release",
         "release": "https://api.github.com/repos/AaronYTDev/FYAISA/releases",
-        "note": "No prebuilt .vpkg is published in v2.0.0. Build from source with the Vega SDK: fyaisa install app.fyaisa.files.main, or from apps/fileexplorer: npm install && npm run build:release && vega device install-app --dir . -b Release."
+        "note": "Build from source with the Vega SDK: fyaisa install app.fyaisa.files.main."
       },
       "notes": [
-        "Pairs with ElevSH like every FYAISA app; approve it in FYAISA \u2192 ElevSH or with `fyaisa approve <code>`.",
+        "Pairs with ElevSH like every FYAISA app; approve it in FYAISA -> ElevSH or with `fyaisa approve <code>`.",
         "Themed like the hub: 8 presets plus per-setting customisation (colours, button style, animated background), persisted on the TV.",
-        "The ElevSH address box opens pre-filled with 192.168. \u2014 just punch in the last octets of your computer's IP.",
+        "The ElevSH address box opens pre-filled with 192.168. so you only need the last octets of your computer's IP.",
         "Requires Developer Mode on the Fire TV; not installable from the Amazon Appstore."
       ]
     },
@@ -378,10 +467,10 @@
       "install": {
         "kind": "vpkg-release",
         "release": "https://api.github.com/repos/AaronYTDev/FYAISA/releases",
-        "note": "No prebuilt .vpkg is published in v2.0.0. Build from source with the Vega SDK: fyaisa install app.snake.main, or from apps/snake: npm install && npm run build:release && vega device install-app --dir . -b Release."
+        "note": "Build from source with the Vega SDK: fyaisa install app.snake.main."
       },
       "notes": [
-        "No pairing needed \u2014 it never talks to your PC. The first launch needs internet to load Google's game; later launches use the WebView cache.",
+        "No pairing needed; it never talks to your PC. The first launch needs internet to load Google's game; later launches use the WebView cache.",
         "Menu toggles a D-pad cursor for clicking page buttons; D-pad steers the snake in game mode.",
         "1.1.5: lockfile aligned with the Vega SDK.",
         "Requires Developer Mode on the Fire TV; not installable from the Amazon Appstore."
@@ -418,7 +507,7 @@
       "install": {
         "kind": "vpkg-release",
         "release": "https://api.github.com/repos/AaronYTDev/FYAISA/releases",
-        "note": "No prebuilt .vpkg is published in v2.0.0. Build from source with the Vega SDK: fyaisa install app.doom.main, or from apps/doom: npm install && npm run build:release && vega device install-app --dir . -b Release."
+        "note": "Build from source with the Vega SDK: fyaisa install app.doom.main."
       },
       "notes": [
         "Runs offline: the engine, the shareware episode data and the loader are inside the app.",

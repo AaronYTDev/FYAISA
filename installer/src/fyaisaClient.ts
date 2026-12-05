@@ -71,23 +71,22 @@ export class Fyaisa {
   }
 
   private async req(path: string, init?: any): Promise<any> {
+    const headers = new Headers(init && init.headers ? init.headers : undefined);
+    // Set ours last: a caller's init.headers must not overwrite the token or
+    // drop the app id the bridge uses for its allow/deny gate.
+    headers.set('X-FYAISA-Token', this.token);
+    headers.set('Content-Type', 'application/json');
+    if (this.appId) headers.set('X-FYAISA-App', this.appId);
+    else headers.delete('X-FYAISA-App');
     let res: Response;
     try {
-      res = await fetch(this.url(path), {
-        ...init,
-        headers: {
-          'X-FYAISA-Token': this.token,
-          'Content-Type': 'application/json',
-          ...(this.appId ? {'X-FYAISA-App': this.appId} : {}),
-          ...(init && init.headers ? init.headers : {}),
-        },
-      });
+      res = await fetch(this.url(path), {...init, headers});
     } catch (e: any) {
       throw new FyaisaError(0, `bridge unreachable at ${this.host}:${this.port} (${e?.message || e})`);
     }
     const body = await res.json().catch(() => ({} as any));
     if (!res.ok) {
-      throw new FyaisaError(res.status, body.error || `HTTP ${res.status}`, body.code);
+      throw new FyaisaError(res.status, body?.error || `HTTP ${res.status}`, body?.code);
     }
     return body;
   }
@@ -118,16 +117,36 @@ export class Fyaisa {
     };
   }
 
+  /** Bridge status, including active job and persisted remote button remaps. */
+  status(): Promise<{
+    ok: boolean;
+    version?: string;
+    tvIp?: string | null;
+    activeJob?: {id: string; appId: string; status: string} | null;
+    remaps?: Record<
+      string,
+      {appId: string; appName: string; targetName: string; installedAt: number}
+    >;
+  }> {
+    return this.req('/status');
+  }
+
   /**
    * Queue a build + install on the PC; poll job() for the build log.
-   * Pass {patch: true} for a patch install: the bridge rebuilds the app
-   * under its catalog `patch.for` identity (the original app's id and
-   * display name, version forced to 99.99.99) and removes the original.
+   * Pass {patch: true} to use the catalog's `patch.for` identity, or pass
+   * {remapTarget: {for, name}} (hub/host only) to map any remote button app ID
+   * to this FYAISA app (version forced to 99.99.99).
    */
-  install(appId: string, opts: {patch?: boolean} = {}): Promise<{jobId: string}> {
+  install(
+    appId: string,
+    opts: {patch?: boolean; remapTarget?: {for: string; name?: string}} = {},
+  ): Promise<{jobId: string}> {
+    const payload: Record<string, any> = {appId};
+    if (opts.patch) payload.patch = true;
+    if (opts.remapTarget) payload.remapTarget = opts.remapTarget;
     return this.req('/install', {
       method: 'POST',
-      body: JSON.stringify(opts.patch ? {appId, patch: true} : {appId}),
+      body: JSON.stringify(payload),
     });
   }
 
@@ -177,18 +196,22 @@ export class Fyaisa {
    * {appId, status: 'allow' | 'deny' | 'pending' | 'none'} — used by apps
    * before they hold a pairing.
    */
-  static async accessStatus(host: string, appId: string, port: number = 47821): Promise<{status: string}> {
+  static async accessStatus(
+    host: string,
+    appId: string,
+    port: number = 47821,
+  ): Promise<{appId?: string; status: string}> {
     let res: Response;
     try {
       res = await fetch(`http://${host}:${port}/access/status?appId=${encodeURIComponent(appId)}`);
     } catch (e: any) {
       throw new FyaisaError(0, `bridge unreachable at ${host}:${port} (${e?.message || e})`);
     }
+    const body = await res.json().catch(() => ({} as any));
     if (!res.ok) {
-      const body = await res.json().catch(() => ({} as any));
-      throw new FyaisaError(res.status, body.error || `HTTP ${res.status}`, body.code);
+      throw new FyaisaError(res.status, body?.error || `HTTP ${res.status}`, body?.code);
     }
-    return res.json();
+    return {appId: body?.appId ?? appId, status: String(body?.status || 'none')};
   }
 
   // ---- pairing (no token yet) ----------------------------------------------
@@ -197,13 +220,13 @@ export class Fyaisa {
    * Ask the bridge for a pairing code. Pass appId so the bridge knows which
    * app is asking: an allowed app (allowed in FYAISA → ElevSH) pairing from
    * the Fire TV's own address is auto-approved — no code typing anywhere.
-   * Resolves to {code, expiresIn, autoApproved}.
+   * Resolves to {code, expiresIn, autoApproved, appId?}.
    */
   static async requestCode(
     host: string,
     port: number = 47821,
     appId?: string,
-  ): Promise<{code: string; expiresIn: number; autoApproved?: boolean}> {
+  ): Promise<{code: string; expiresIn: number; autoApproved?: boolean; appId?: string}> {
     let res: Response;
     try {
       res = await fetch(`http://${host}:${port}/pair/request`, {
@@ -213,15 +236,11 @@ export class Fyaisa {
     } catch (e: any) {
       throw new FyaisaError(0, `bridge unreachable at ${host}:${port} (${e?.message || e})`);
     }
+    const body = await res.json().catch(() => ({} as any));
     if (!res.ok) {
-      const body = await res.json().catch(() => ({} as any));
-      throw new FyaisaError(
-        res.status,
-        body.error || `pairing request failed (HTTP ${res.status})`,
-        body.code,
-      );
+      throw new FyaisaError(res.status, body?.error || `pairing request failed (HTTP ${res.status})`, body?.code);
     }
-    return res.json();
+    return {...body, ...(appId ? {appId} : {})};
   }
 
   /**
@@ -263,35 +282,33 @@ export class Fyaisa {
       } catch {
         res = null; // PC may be restarting the bridge; keep polling
       }
-      if (res && res.ok) {
-        const st = await res.json();
-        if (st.approved) {
+      if (res) {
+        const st = await res.json().catch(() => ({} as any));
+        if (!res.ok) {
+          const codeName = st?.code || (res.status === 410 ? 'code_expired' : res.status === 404 ? 'unknown_code' : undefined);
+          throw new FyaisaError(res.status, st?.error || `pairing status failed (HTTP ${res.status})`, codeName);
+        }
+        if (st?.approved) {
+          const headers: Record<string, string> = {'Content-Type': 'application/json'};
+          if (opts.appId) headers['X-FYAISA-App'] = opts.appId;
           const ok = await fetch(`http://${host}:${port}/pair/approve`, {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(opts.appId ? {'X-FYAISA-App': opts.appId} : {}),
-            },
-            body: JSON.stringify({
-              code,
-              device: 'fyaisa-client',
-              ...(opts.appId ? {appId: opts.appId} : {}),
-            }),
+            headers,
+            body: JSON.stringify({code, device: 'fyaisa-client'}),
           });
-          if (ok.ok) {
-            const j = await ok.json();
+          const j = await ok.json().catch(() => ({} as any));
+          if (ok.ok && typeof j.token === 'string' && j.token) {
             return {host, token: j.token, ...(opts.appId ? {appId: opts.appId} : {})};
           }
-          const body = await ok.json().catch(() => ({} as any));
           throw new FyaisaError(
-            ok.status,
-            body.error || `pairing approval failed (HTTP ${ok.status})`,
-            body.code,
+            ok.status || 500,
+            j?.error || 'pairing token exchange failed',
+            j?.code || 'token_missing',
           );
         }
       }
       await new Promise<void>((r) => setTimeout(r, pollMs));
     }
-    throw new FyaisaError(408, 'pairing timed out — the code was not approved in time');
+    throw new FyaisaError(408, 'pairing timed out — the code was not approved in time', 'pairing_timeout');
   }
 }

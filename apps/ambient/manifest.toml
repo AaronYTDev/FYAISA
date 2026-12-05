@@ -1,10 +1,10 @@
 schema-version = 1
 
 [package]
-title = "Couch Scoreboard"
+title = "VegaClock"
 version = "1.0.0"
-id = "app.fyaisa.scoreboard"
-icon = "@image/scoreboard.png"
+id = "app.fyaisa.ambient"
+icon = "@image/ambient.png"
 
 [os.version]
 min = "1.2"
@@ -15,7 +15,7 @@ target = "1.2"
 id = "/com.amazon.kepler.keplerscript_4@IKeplerScript_0"
 
 [[components.interactive]]
-id = "app.fyaisa.scoreboard.main"
+id = "app.fyaisa.ambient.main"
 runtime-module = "/com.amazon.kepler.runtime.react_native_kepler_4@IReactNativeKepler_0"
 launch-type = "singleton"
 categories = ["com.amazon.category.main"]

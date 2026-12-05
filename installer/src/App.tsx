@@ -23,6 +23,7 @@ import {KeplerFileSystem} from '@amazon-devices/kepler-file-system';
 import {Fyaisa, FyaisaError} from './fyaisaClient';
 import {Backdrop} from './Backdrop';
 import {Intro} from './Intro';
+import {Tutorial} from './Tutorial';
 import {
   ACCENT_SWATCHES,
   BACKGROUNDS,
@@ -46,7 +47,7 @@ import {
 const CATALOG_URL = 'https://raw.githubusercontent.com/AaronYTDev/FYAISA/main/catalog.json';
 const HUB_URL = 'https://github.com/AaronYTDev/FYAISA';
 /** Hub version, kept in step with installer/manifest.toml. */
-const HUB_VERSION = '2.0.0';
+const HUB_VERSION = '2.1.0';
 
 /**
  * Row icons: the same artwork the launcher tiles use, bundled with the hub
@@ -62,6 +63,10 @@ const APP_ICONS: Record<string, any> = {
   'app.cinevega.main': require('../assets/image/cinevega.png'),
   'app.fyaisa.hub.main': require('../assets/image/fyaisa.png'),
   'app.tvtimer.main': require('../assets/image/tvtimer.png'),
+  'app.fyaisa.g2048.main': require('../assets/image/g2048.png'),
+  'app.fyaisa.blockdrop.main': require('../assets/image/blockdrop.png'),
+  'app.fyaisa.neonbreak.main': require('../assets/image/neonbreak.png'),
+  'app.fyaisa.ambient.main': require('../assets/image/ambient.png'),
 };
 
 type HubApp = {
@@ -198,7 +203,7 @@ const FALLBACK_CATALOG: Catalog = {
       name: 'FYAISA',
       summary: 'The homebrew hub itself. Update it from here when a new build ships.',
       path: 'installer',
-      version: '2.0.0',
+      version: '2.1.0',
       license: 'GPL-3.0-only',
       tags: ['fyaisa', 'hub', 'installer', 'offline'],
       status: 'stable',
@@ -207,67 +212,40 @@ const FALLBACK_CATALOG: Catalog = {
       id: 'app.vegatube.main',
       name: 'VegaTube',
       summary: 'Ad-free, sponsor-free YouTube for Vega OS Fire TV Sticks.',
+      path: 'apps/vegatube',
+      version: '1.4.0',
       license: 'GPL-3.0-only',
-      tags: ['youtube', 'adblock', 'sponsorblock'],
-      status: 'stable',
-    },
-    {
-      id: 'app.fyaisa.files.main',
-      name: 'ElevSH Files',
-      summary: 'D-pad file explorer for your Fire TV, driven over the ElevSH bridge.',
-      license: 'GPL-3.0-only',
-      tags: ['files', 'explorer', 'elevsh'],
-      status: 'stable',
-    },
-    {
-      id: 'app.snake.main',
-      name: 'Google Snake',
-      summary: "Google's snake arcade game in a TV app. Needs internet, no account.",
-      license: 'GPL-3.0-only',
-      tags: ['game', 'snake'],
-      status: 'stable',
-    },
-    {
-      id: 'app.doom.main',
-      name: 'DOOM (Shareware)',
-      summary:
-        "id Software's DOOM Episode One, compiled to WebAssembly, running fully offline on your Fire TV.",
-      license: 'GPL-3.0-only',
-      tags: ['game', 'doom', 'wasm', 'offline'],
+      tags: ['youtube', 'adblock', 'sponsorblock', 'media'],
       status: 'stable',
     },
     {
       id: 'app.cinevega.main',
       name: 'Cinevega',
       summary: 'Movies and TV streaming with TMDB metadata and VidSrc playback.',
+      path: 'apps/cinevega',
+      version: '1.0.5',
       license: 'GPL-3.0-only',
-      tags: ['movies', 'tv', 'streaming', 'vidsrc'],
+      tags: ['movies', 'tv', 'streaming', 'vidsrc', 'media'],
       status: 'stable',
     },
     {
-      id: 'app.smb.main',
-      name: 'Super Mario Bros',
-      summary: 'NES SMB emulator (jsnes). Downloads the ROM on first launch.',
-      license: 'GPL-3.0-only',
-      tags: ['game', 'nes', 'smb', 'emulator'],
-      status: 'beta',
-    },
-    {
-      id: 'app.tvtimer.main',
-      name: 'TV Timer',
-      summary: 'Stopwatch and countdown timer for your Fire TV. Works fully offline.',
-      license: 'GPL-3.0-only',
-      tags: ['timer', 'stopwatch', 'countdown', 'utility', 'offline'],
-      status: 'stable',
-    },
-    {
-      id: 'app.fyaisa.scoreboard.main',
-      name: 'Couch Scoreboard',
-      summary: 'Two-team scorekeeper for board games and couch tournaments. Fully offline.',
-      path: 'apps/scoreboard',
+      id: 'app.fyaisa.blockdrop.main',
+      name: 'BlockDrop',
+      summary: 'Offline falling-block puzzle with ghost piece, hold slot, and wall-kick rotation.',
+      path: 'apps/blockdrop',
       version: '1.0.0',
       license: 'GPL-3.0-only',
-      tags: ['scoreboard', 'scores', 'game', 'utility', 'offline', 'native'],
+      tags: ['game', 'puzzle', 'arcade', 'offline', 'native'],
+      status: 'stable',
+    },
+    {
+      id: 'app.fyaisa.neonbreak.main',
+      name: 'NeonBreak',
+      summary: 'Offline 60fps retro brick breaker with 5 stages, armored bricks, and power-ups.',
+      path: 'apps/neonbreak',
+      version: '1.0.0',
+      license: 'GPL-3.0-only',
+      tags: ['game', 'arcade', 'brick-breaker', 'offline', 'native'],
       status: 'stable',
     },
     {
@@ -275,9 +253,70 @@ const FALLBACK_CATALOG: Catalog = {
       name: '2048',
       summary: 'The sliding-tile puzzle, fully offline and driven by the D-pad.',
       path: 'apps/g2048',
-      version: '1.0.0',
+      version: '1.1.0',
       license: 'GPL-3.0-only',
       tags: ['2048', 'puzzle', 'game', 'offline', 'native'],
+      status: 'stable',
+    },
+    {
+      id: 'app.doom.main',
+      name: 'DOOM (Shareware)',
+      summary:
+        "id Software's DOOM Episode One, compiled to WebAssembly, running fully offline on your Fire TV.",
+      path: 'apps/doom',
+      version: '1.1.1',
+      license: 'GPL-3.0-only',
+      tags: ['game', 'doom', 'wasm', 'offline'],
+      status: 'stable',
+    },
+    {
+      id: 'app.snake.main',
+      name: 'Google Snake',
+      summary: "Google's snake arcade game in a TV app. Needs internet, no account.",
+      path: 'apps/snake',
+      version: '1.1.5',
+      license: 'GPL-3.0-only',
+      tags: ['game', 'snake'],
+      status: 'stable',
+    },
+    {
+      id: 'app.smb.main',
+      name: 'Super Mario Bros',
+      summary: 'NES SMB emulator (jsnes). Downloads the ROM on first launch.',
+      path: 'apps/smb',
+      version: '1.0.1',
+      license: 'GPL-3.0-only',
+      tags: ['game', 'nes', 'smb', 'emulator'],
+      status: 'beta',
+    },
+    {
+      id: 'app.fyaisa.ambient.main',
+      name: 'VegaClock',
+      summary: 'Living-room TV clock and ambient focus dashboard with 4 themes and OLED pixel shift.',
+      path: 'apps/ambient',
+      version: '1.0.0',
+      license: 'GPL-3.0-only',
+      tags: ['clock', 'ambient', 'utility', 'offline', 'native'],
+      status: 'stable',
+    },
+    {
+      id: 'app.tvtimer.main',
+      name: 'TV Timer',
+      summary: 'Stopwatch with lap splits and countdown timer with presets. Works fully offline.',
+      path: 'apps/tvtimer',
+      version: '1.1.0',
+      license: 'GPL-3.0-only',
+      tags: ['timer', 'stopwatch', 'countdown', 'utility', 'offline', 'native'],
+      status: 'stable',
+    },
+    {
+      id: 'app.fyaisa.files.main',
+      name: 'ElevSH Files',
+      summary: 'D-pad file explorer for your Fire TV, driven over the ElevSH bridge.',
+      path: 'apps/fileexplorer',
+      version: '1.2.4',
+      license: 'GPL-3.0-only',
+      tags: ['files', 'explorer', 'elevsh', 'utility'],
       status: 'stable',
     },
   ],
@@ -380,7 +419,7 @@ const DEBLOAT_PRESET: {id: string; name: string}[] = [
 ];
 const DEBLOAT_PRESET_MAP = new Map(DEBLOAT_PRESET.map(e => [e.id, e.name]));
 
-/** Packages the de-bloater never offers: removing them breaks the stick. */
+/** Packages the de-bloater and remapper never overwrite: removing them breaks the stick. */
 const DEBLOAT_KEEP = new Set([
   'app.fyaisa.hub.main', // the app you're holding
   'com.amazon.smplighthouse.launcher.main', // the Fire TV home screen
@@ -388,6 +427,67 @@ const DEBLOAT_KEEP = new Set([
   'com.amazon.dev.shell.service', // starts every app
   'com.amazon.vegaoobe.main', // out-of-box setup
 ]);
+
+/** Fire TV remote shortcut button targets that can be remapped to any FYAISA app. */
+const REMOTE_BUTTON_TARGETS: {
+  id: string;
+  label: string;
+  buttonName: string;
+  recommendedAppId: string;
+  hint: string;
+}[] = [
+  {
+    id: 'com.amazon.firetv.youtube.main',
+    label: 'YouTube',
+    buttonName: 'YouTube button / tile',
+    recommendedAppId: 'app.vegatube.main',
+    hint: 'Most popular: maps the YouTube shortcut directly to ad-free VegaTube.',
+  },
+  {
+    id: 'com.netflix.kepler.main',
+    label: 'Netflix',
+    buttonName: 'Netflix button',
+    recommendedAppId: 'app.cinevega.main',
+    hint: 'Physical Netflix button on the Fire TV remote.',
+  },
+  {
+    id: 'com.disney.disneyplus.main',
+    label: 'Disney+',
+    buttonName: 'Disney+ button',
+    recommendedAppId: 'app.cinevega.main',
+    hint: 'Physical Disney+ button on the Fire TV remote.',
+  },
+  {
+    id: 'com.cbs.ott.main',
+    label: 'Paramount+',
+    buttonName: 'Paramount+ / CBS button',
+    recommendedAppId: 'app.vegatube.main',
+    hint: 'Physical Paramount+ shortcut button.',
+  },
+  {
+    id: 'com.skill.spotify.main',
+    label: 'Spotify',
+    buttonName: 'Spotify shortcut',
+    recommendedAppId: 'app.fyaisa.ambient.main',
+    hint: 'Replaces the Spotify shortcut tile.',
+  },
+  {
+    id: 'com.amazon.music.kepler.main',
+    label: 'Amazon Music',
+    buttonName: 'Amazon Music button',
+    recommendedAppId: 'app.fyaisa.blockdrop.main',
+    hint: 'Physical Amazon Music shortcut button.',
+  },
+];
+
+type AppCategory = 'all' | 'media' | 'games' | 'tools' | 'installed';
+const APP_CATEGORIES: {id: AppCategory; label: string}[] = [
+  {id: 'all', label: 'All'},
+  {id: 'media', label: 'Media'},
+  {id: 'games', label: 'Games'},
+  {id: 'tools', label: 'Tools'},
+  {id: 'installed', label: 'Installed'},
+];
 
 /**
  * Compare two dotted version strings: -1, 0, or 1. Numeric core parts and
@@ -623,6 +723,14 @@ const Hub = ({
   const [debloatShowAll, setDebloatShowAll] = useState(false);
   const [debloatArmed, setDebloatArmed] = useState(false);
   const [debloatBusy, setDebloatBusy] = useState(false);
+  // Apps category filter tab
+  const [category, setCategory] = useState<AppCategory>('all');
+  // Remote Button Remapper state
+  const [remapButtonId, setRemapButtonId] = useState<string>(REMOTE_BUTTON_TARGETS[0].id);
+  const [remapAppId, setRemapAppId] = useState<string>('app.vegatube.main');
+  const [activeRemaps, setActiveRemaps] = useState<
+    Record<string, {appId: string; appName: string; targetName: string; installedAt: number}>
+  >({});
 
   const base = pair.host ? `http://${pair.host}:${BRIDGE_PORT}` : null;
 
@@ -723,22 +831,37 @@ const Hub = ({
     [apps, selectedId],
   );
 
-  // What the Apps menu lists: everything when the search box is empty,
-  // otherwise a case-insensitive match over the fields you'd actually type.
+  // What the Apps menu lists: filtered by category tab and search query.
   const filteredApps = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) {
-      return apps;
-    }
-    return apps.filter(
-      a =>
+    return apps.filter(a => {
+      if (category === 'installed' && !installed.has(a.id)) return false;
+      if (category === 'games') {
+        const tags = (a.tags ?? []).map(t => t.toLowerCase());
+        if (!tags.some(t => ['game', 'puzzle', 'arcade', 'nes', 'doom', 'snake', '2048'].includes(t))) {
+          return false;
+        }
+      } else if (category === 'media') {
+        const tags = (a.tags ?? []).map(t => t.toLowerCase());
+        if (!tags.some(t => ['media', 'youtube', 'movies', 'tv', 'streaming', 'vidsrc'].includes(t))) {
+          return false;
+        }
+      } else if (category === 'tools') {
+        const tags = (a.tags ?? []).map(t => t.toLowerCase());
+        if (!tags.some(t => ['utility', 'timer', 'clock', 'ambient', 'files', 'explorer', 'hub', 'fyaisa'].includes(t))) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return (
         a.name.toLowerCase().includes(q) ||
         a.id.toLowerCase().includes(q) ||
         (a.summary ?? '').toLowerCase().includes(q) ||
         (a.description ?? '').toLowerCase().includes(q) ||
-        (a.tags ?? []).some(t => t.toLowerCase().includes(q)),
-    );
-  }, [apps, query]);
+        (a.tags ?? []).some(t => t.toLowerCase().includes(q))
+      );
+    });
+  }, [apps, query, category, installed]);
 
   /**
    * What a row should offer: install it (not on the device), update it (on the
@@ -854,20 +977,28 @@ const Hub = ({
     [base, pair.token],
   );
 
-  // ElevSH access screen data: pairing requests + allow/deny decisions.
+  // ElevSH access screen data + active remaps snapshot.
   useEffect(() => {
     if (pair.status !== 'paired') {
       setAccess(null);
       setPairReqs(null);
+      setActiveRemaps({});
       return;
     }
     let dead = false;
     const refresh = async () => {
       try {
-        const [a, pr] = await Promise.all([bridgeFetch('/access'), bridgeFetch('/pair/pending')]);
+        const [a, pr, st] = await Promise.all([
+          bridgeFetch('/access'),
+          bridgeFetch('/pair/pending'),
+          bridgeFetch('/status').catch(() => null),
+        ]);
         if (!dead) {
           setAccess(a.apps || []);
           setPairReqs(pr.pairings || []);
+          if (st && st.remaps && typeof st.remaps === 'object') {
+            setActiveRemaps(st.remaps);
+          }
         }
       } catch {
         // Bridge offline; keep the last snapshot, the status line says so.
@@ -1116,8 +1247,29 @@ const Hub = ({
           return;
         }
         if (!live()) return;
-        const {code} = await pairFetch(host, '/pair/request', {method: 'POST'});
+        const reqRes = await pairFetch(host, '/pair/request', {method: 'POST'});
+        const {code, autoApproved} = reqRes;
         if (!live()) return;
+        // Fast path: if the bridge auto-approved this Fire TV, exchange the
+        // token immediately without waiting for a poll tick or manual code entry.
+        if (autoApproved) {
+          const ok = await pairFetch(host, '/pair/approve', {
+            method: 'POST',
+            body: JSON.stringify({code, device: 'fyaisa-app', appId: HUB_APP_ID}),
+          });
+          if (!live()) return;
+          await savePair({host, token: ok.token});
+          setPair(p => ({
+            ...p,
+            host,
+            token: ok.token,
+            status: 'paired',
+            message: 'Connected automatically',
+          }));
+          const info = await describePc(new Fyaisa(host, ok.token, BRIDGE_PORT, HUB_APP_ID));
+          if (live()) setPcInfo(info);
+          return;
+        }
         setPair(p => ({...p, host, code, status: 'awaiting', message: `On the PC: fyaisa approve ${code}`}));
         // Poll for approval; the bridge approves once the user types the code.
         let polling = false;
@@ -1223,25 +1375,36 @@ const Hub = ({
   }, [pairWithHost, stopTimeout, trackTimeout]);
 
   /**
-   * Queue a build+install over ElevSH and poll the job.
+   * Queue a build+install over ElevSH and poll the job. Supports optional
+   * remapTarget so the Remote Button Remapper can rebuild any FYAISA app under
+   * a remote shortcut button's package ID.
    */
   const requestInstall = useCallback(
-    async (appId: string) => {
+    async (
+      appId: string,
+      opts: {patch?: boolean; remapTarget?: {for: string; name?: string}} = {},
+    ) => {
       const gen = ++installGenRef.current;
       const live = () => mountedRef.current && gen === installGenRef.current;
       if (installPollRef.current) stopInterval(installPollRef.current);
       installPollRef.current = null;
       bumpActivity();
       try {
+        const bodyPayload: Record<string, any> = {appId};
+        if (opts.patch) bodyPayload.patch = true;
+        if (opts.remapTarget) bodyPayload.remapTarget = opts.remapTarget;
         const {jobId} = await bridgeFetch('/install', {
           method: 'POST',
-          body: JSON.stringify({appId}),
+          body: JSON.stringify(bodyPayload),
         });
         if (!live()) return;
+        const label = opts.remapTarget
+          ? `Remapping ${opts.remapTarget.name || opts.remapTarget.for} -> ${appId}…`
+          : `Installing ${appId}…`;
         setPair(p => ({
           ...p,
           job: {id: jobId, status: 'queued', log: []},
-          message: `Installing ${appId}…`,
+          message: label,
         }));
         let polling = false;
         const iv = trackInterval(async () => {
@@ -1255,11 +1418,14 @@ const Hub = ({
               stopInterval(iv);
               installPollRef.current = null;
               if (job.status === 'done') {
-                // Re-read the status; the buttons go back to "Syncing…" while
-                // that happens so nobody taps an install the job just changed.
                 setStatusKnown(false);
                 refreshInstalled();
                 setVersionsTick(t => t + 1);
+                bridgeFetch('/status')
+                  .then(st => {
+                    if (live() && st?.remaps) setActiveRemaps(st.remaps);
+                  })
+                  .catch(() => {});
               }
             }
           } catch (e: any) {
@@ -1905,6 +2071,19 @@ const Hub = ({
     return null;
   }
 
+  // Interactive First-Time Walkthrough (shown on first run or when replayed from About).
+  if (showFirstRun) {
+    return (
+      <Tutorial
+        onFinish={dismissFirstRun}
+        onOpenElevsh={() => {
+          dismissFirstRun();
+          setSelectedId('__connect__');
+        }}
+      />
+    );
+  }
+
   // Full-screen screenshot preview modal — overlays everything, D-pad exits.
   if (screenshotPreview) {
     return (
@@ -1929,21 +2108,30 @@ const Hub = ({
     );
   }
 
-  // Main menu: submenus (Apps / ElevSH) hang off this screen.
+  // Main menu: submenus (Apps / Remote Buttons / ElevSH / Themes / About) hang off this screen.
   if (selectedId === null) {
+    const remapCount = Object.keys(activeRemaps).length;
     const submenus = [
       {
         id: '__apps__',
-        title: 'Apps',
-        summary: `Browse the catalog — ${apps.length} app${apps.length === 1 ? '' : 's'}${loading ? ' (loading…)' : ''}`,
+        title: 'Apps & Games',
+        summary: `Browse ${apps.length} homebrew apps & offline games${loading ? ' (refreshing…)' : ''}`,
+      },
+      {
+        id: '__remap__',
+        title: 'Remote Buttons',
+        summary:
+          remapCount > 0
+            ? `${remapCount} remote button${remapCount === 1 ? '' : 's'} remapped — make YouTube/Netflix open VegaTube or any app`
+            : 'Remap your Fire TV remote shortcut buttons (e.g. YouTube button -> VegaTube)',
       },
       {
         id: '__connect__',
         title: 'ElevSH',
         summary:
           pair.status === 'paired'
-            ? `Connected to ${pair.host} — pairing, access & installs`
-            : `Pair this TV with your PC — ${pair.message}`,
+            ? `Connected to ${pair.host} — installs, permissions & power tools`
+            : `Pair once with your PC (or run fyaisa service install) — ${pair.message}`,
       },
       {
         id: '__themes__',
@@ -1954,10 +2142,9 @@ const Hub = ({
       },
       {
         id: '__about__',
-        title: 'About',
-        summary: `FYAISA ${HUB_VERSION} · ${apps.length} app${apps.length === 1 ? '' : 's'} in the catalog`,
+        title: 'About & Tutorial',
+        summary: `FYAISA v${HUB_VERSION} · Replay walkthrough, credits & license`,
       },
-      // Hub auto-update: show when the catalog publishes a newer hub version.
       ...(hubUpdateAvailable ? [
         {
           id: '__hubupdate__',
@@ -1969,33 +2156,38 @@ const Hub = ({
     return (
       <Animated.View style={[styles.wrap, {opacity: pageOpacity}]}>
         <View style={styles.header}>
-          <Text style={styles.brand}>{catalog?.hub?.name ?? 'FYAISA'}</Text>
+          <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}}>
+            <Text style={styles.brand}>{catalog?.hub?.name ?? 'FYAISA'}</Text>
+            <View
+              style={[
+                styles.badge,
+                {
+                  borderColor:
+                    pair.status === 'paired' ? resolved.success : resolved.border,
+                },
+              ]}>
+              <Text
+                style={[
+                  styles.badgeText,
+                  {
+                    color:
+                      pair.status === 'paired' ? resolved.success : resolved.textMuted,
+                  },
+                ]}>
+                {pair.status === 'paired'
+                  ? `ElevSH · ${pair.host}`
+                  : 'ElevSH offline'}
+              </Text>
+            </View>
+          </View>
           {catalog?.hub?.tagline ? <Text style={styles.tagline}>{catalog.hub.tagline}</Text> : null}
         </View>
-        {showFirstRun ? (
-          <View style={styles.firstRunCard}>
-            <Text style={styles.firstRunKicker}>FIRST TIME HERE?</Text>
-            <Text style={styles.firstRunTitle}>Start with Apps or ElevSH</Text>
-            <Text style={styles.firstRunBody}>
-              Apps shows everything you can install. ElevSH links this TV to your
-              computer so installs happen from the couch. Open either one —
-              nothing here is permanent.
-            </Text>
-            <Pressable
-              hasTVPreferredFocus
-              focusable
-              style={focusable(styles.firstRunBtn)}
-              onPress={dismissFirstRun}>
-              <Text style={styles.primaryButtonText}>Got it — show me around</Text>
-            </Pressable>
-          </View>
-        ) : null}
         <ScrollView contentContainerStyle={styles.list}>
           {submenus.map((m, i) => {
             return (
               <Pressable
                 key={m.id}
-                hasTVPreferredFocus={i === 0 && !showFirstRun}
+                hasTVPreferredFocus={i === 0}
                 focusable
                 style={({focused, pressed}) => [
                   styles.row,
@@ -2028,6 +2220,195 @@ const Hub = ({
     );
   }
 
+  // Remote Button Remapper screen (__remap__)
+  if (selectedId === '__remap__') {
+    const selectedTarget =
+      REMOTE_BUTTON_TARGETS.find(t => t.id === remapButtonId) ?? REMOTE_BUTTON_TARGETS[0];
+    const remapCandidates = apps.filter(a => a.id !== HUB_APP_ID);
+    const chosenApp =
+      remapCandidates.find(a => a.id === remapAppId) ?? remapCandidates[0] ?? null;
+    const currentMapping = activeRemaps[selectedTarget.id];
+    const jobRunning =
+      pair.job && ['queued', 'building', 'installing'].includes(pair.job.status);
+
+    return (
+      <Animated.View style={[styles.wrap, {opacity: pageOpacity}]}>
+        <View style={styles.header}>
+          <Text style={styles.brand}>Remote Buttons</Text>
+          <Text style={styles.tagline}>
+            Remap the app shortcut buttons on your Fire TV remote (like YouTube or
+            Netflix) so pressing them launches VegaTube, Cinevega, or any FYAISA app.
+          </Text>
+        </View>
+        <ScrollView contentContainerStyle={styles.list}>
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>1. Pick a Remote Button to Remap</Text>
+            <Text style={styles.howtoBody}>
+              Fire TV remote buttons launch hardwired package IDs. ElevSH rebuilds your
+              chosen homebrew app under that package ID (version 99.99.99) so the physical
+              remote button opens your homebrew app directly.
+            </Text>
+            <View style={[styles.chipRow, {marginTop: 14}]}>
+              {REMOTE_BUTTON_TARGETS.map((t, i) => {
+                const active = t.id === selectedTarget.id;
+                const mapped = activeRemaps[t.id];
+                return (
+                  <Pressable
+                    key={t.id}
+                    hasTVPreferredFocus={i === 0}
+                    focusable
+                    style={({focused, pressed}) => [
+                      styles.chip,
+                      active && styles.chipOn,
+                      focused && styles.focused,
+                      pressed && styles.controlPressed,
+                    ]}
+                    onPress={() => {
+                      setRemapButtonId(t.id);
+                      if (t.recommendedAppId) setRemapAppId(t.recommendedAppId);
+                    }}>
+                    <Text style={[styles.chipText, active && styles.chipOnText]}>
+                      {t.label}
+                      {mapped ? ` -> ${mapped.appName}` : ''}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text style={styles.meta}>
+              Target package: {selectedTarget.id} · {selectedTarget.hint}
+            </Text>
+            {currentMapping ? (
+              <Text style={styles.successNote}>
+                Currently remapped to {currentMapping.appName} ({currentMapping.appId}).
+              </Text>
+            ) : null}
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>
+              2. Pick the FYAISA App to Open When You Press {selectedTarget.label}
+            </Text>
+            <View style={[styles.chipRow, {marginTop: 10}]}>
+              {remapCandidates.map(a => {
+                const active = chosenApp?.id === a.id;
+                const rec = selectedTarget.recommendedAppId === a.id;
+                return (
+                  <Pressable
+                    key={a.id}
+                    focusable
+                    style={({focused, pressed}) => [
+                      styles.chip,
+                      active && styles.chipOn,
+                      focused && styles.focused,
+                      pressed && styles.controlPressed,
+                    ]}
+                    onPress={() => setRemapAppId(a.id)}>
+                    <Text style={[styles.chipText, active && styles.chipOnText]}>
+                      {a.name}
+                      {rec ? ' ★' : ''}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>3. Apply or Restore</Text>
+            {pair.status === 'paired' && chosenApp ? (
+              <>
+                <Text style={styles.howtoBody}>
+                  Ready to map the {selectedTarget.label} button ({selectedTarget.id}) to{' '}
+                  {chosenApp.name}. Building takes about a minute on your PC.
+                </Text>
+                <View style={styles.detailActions}>
+                  <Pressable
+                    focusable
+                    disabled={!!jobRunning}
+                    style={focusable([styles.installBtn, jobRunning && styles.idleBtn])}
+                    onPress={() =>
+                      requestInstall(chosenApp.id, {
+                        remapTarget: {
+                          for: selectedTarget.id,
+                          name: selectedTarget.label,
+                        },
+                      })
+                    }>
+                    <Text style={[styles.primaryButtonText, jobRunning && styles.idleText]}>
+                      {jobRunning
+                        ? `Building (${pair.job?.status})…`
+                        : `Remap ${selectedTarget.label} -> ${chosenApp.name}`}
+                    </Text>
+                  </Pressable>
+
+                  {(currentMapping || installed.has(selectedTarget.id)) && (
+                    <Pressable
+                      focusable
+                      disabled={!!appBusy}
+                      style={focusable([
+                        styles.detailRemoveBtn,
+                        uninstallArm === selectedTarget.id && styles.detailRemoveArmed,
+                      ])}
+                      onPress={() => uninstallApp(selectedTarget.id)}>
+                      <Text
+                        style={[
+                          styles.forgetText,
+                          uninstallArm === selectedTarget.id && styles.detailRemoveArmedText,
+                        ]}>
+                        {uninstallArm === selectedTarget.id
+                          ? `Tap again to remove ${selectedTarget.label} remap`
+                          : `Restore stock ${selectedTarget.label}`}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+
+                {pair.job ? (
+                  <View style={styles.job}>
+                    <Text style={styles.jobStatus}>Job {pair.job.status}</Text>
+                    {pair.job.log.slice(-4).map((l, i) => (
+                      <Text key={i} style={styles.jobLine} numberOfLines={2}>
+                        {l}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
+                {appBusy ? <Text style={styles.pcInfo}>{appBusy}</Text> : null}
+                {appNote ? (
+                  <Text style={appNote.ok ? styles.successNote : styles.errorNote}>
+                    {appNote.text}
+                  </Text>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <Text style={styles.howtoBody}>
+                  Pair with ElevSH first to apply button remaps from the couch, or run this
+                  command on your computer:
+                </Text>
+                <Text style={styles.code}>
+                  fyaisa remap {chosenApp?.id ?? 'app.vegatube.main'} --to{' '}
+                  {selectedTarget.label.toLowerCase().replace(/[^a-z0-9]/g, '')}
+                </Text>
+                <Pressable
+                  focusable
+                  style={focusable(styles.installBtn)}
+                  onPress={() => setSelectedId('__connect__')}>
+                  <Text style={styles.primaryButtonText}>Open ElevSH Setup</Text>
+                </Pressable>
+              </>
+            )}
+          </View>
+
+          <Pressable style={focusable(styles.backBtn)} onPress={() => setSelectedId(null)}>
+            <Text style={styles.dangerButtonText}>Back</Text>
+          </Pressable>
+        </ScrollView>
+      </Animated.View>
+    );
+  }
+
   // Connect screen.
   if (selectedId === '__connect__') {
     return (
@@ -2050,11 +2431,13 @@ const Hub = ({
           </View>
 
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Step 1 — on your computer</Text>
-            <Text style={styles.code}>fyaisa connect --lan</Text>
+            <Text style={styles.cardTitle}>Step 1 — on your computer (one-time or manual)</Text>
+            <Text style={styles.code}>fyaisa service install</Text>
             <Text style={styles.howtoBody}>
-              Leave that window open. It prints a 6-digit pairing code.
+              Recommended: installs ElevSH as a background login service on Linux or macOS
+              so you never have to open a terminal again. Or run manually for one session:
             </Text>
+            <Text style={styles.code}>fyaisa connect --lan</Text>
           </View>
 
           <View style={styles.card}>
@@ -2757,6 +3140,20 @@ const Hub = ({
           </View>
 
           <View style={styles.card}>
+            <Text style={styles.sectionTitle}>First-Time Tutorial</Text>
+            <Text style={styles.note}>
+              Want a quick refresher on ElevSH auto-connect, category filters, and
+              remapping your Fire TV remote buttons?
+            </Text>
+            <Pressable
+              focusable
+              style={focusable(styles.installBtn)}
+              onPress={() => setShowFirstRun(true)}>
+              <Text style={styles.primaryButtonText}>Replay Tutorial</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.card}>
             <Text style={styles.sectionTitle}>Credits</Text>
             <Text style={styles.note}>
               Designed by aaronYTDev. Oh, and Madrinth.
@@ -3068,6 +3465,28 @@ const Hub = ({
           onPress={() => loadCatalog()}>
           <Text style={styles.refreshText}>{loading ? 'Refreshing…' : 'Refresh'}</Text>
         </Pressable>
+      </View>
+
+      <View style={[styles.chipRow, {paddingHorizontal: 40, paddingBottom: 8}]}>
+        {APP_CATEGORIES.map(cat => {
+          const active = category === cat.id;
+          return (
+            <Pressable
+              key={cat.id}
+              focusable
+              style={({focused, pressed}) => [
+                styles.chip,
+                active && styles.chipOn,
+                focused && styles.focused,
+                pressed && styles.controlPressed,
+              ]}
+              onPress={() => setCategory(cat.id)}>
+              <Text style={[styles.chipText, active && styles.chipOnText]}>
+                {cat.label}
+              </Text>
+            </Pressable>
+          );
+        })}
       </View>
 
       {/* Job/progress strip: what an install, update-all or remove is doing

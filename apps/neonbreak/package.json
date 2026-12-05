@@ -1,5 +1,5 @@
 {
-  "name": "@fyaisa/scoreboard",
+  "name": "@fyaisa/neonbreak",
   "version": "1.0.0",
   "private": true,
   "files": [
@@ -32,12 +32,12 @@
   },
   "kepler": {
     "projectType": "application",
-    "appName": "scoreboard",
+    "appName": "neonbreak",
     "targets": [
       "tv"
     ]
   },
-  "description": "A two-team scorekeeper for the Fire TV. Works fully offline, driven by the remote.",
+  "description": "Offline neon brick breaker with 5 stages, armored bricks, and falling power-ups.",
   "author": "FYAISA contributors",
   "license": "GPL-3.0-only",
   "repository": {
