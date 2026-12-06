@@ -907,8 +907,9 @@ const Hub = ({
         try {
           const res = await fetch(`http://127.0.0.1:${BRIDGE_PORT}/ping`);
           if (res.ok && !cancelled) {
-            console.info('[FYAISA] discovered ElevSH on 127.0.0.1');
-            setPair(p => ({...p, host: '127.0.0.1', message: 'ElevSH found on this PC — press Pair'}));
+            console.info('[FYAISA] discovered ElevSH on 127.0.0.1 — auto-pairing');
+            setPair(p => ({...p, host: '127.0.0.1', message: 'ElevSH found on this PC — pairing…'}));
+            void pairWithHost('127.0.0.1');
           }
         } catch {
           // No tunnel; the manual address box is the fallback.
@@ -2343,24 +2344,36 @@ const Hub = ({
                   </Pressable>
 
                   {(currentMapping || installed.has(selectedTarget.id)) && (
-                    <Pressable
-                      focusable
-                      disabled={!!appBusy}
-                      style={focusable([
-                        styles.detailRemoveBtn,
-                        uninstallArm === selectedTarget.id && styles.detailRemoveArmed,
-                      ])}
-                      onPress={() => uninstallApp(selectedTarget.id)}>
-                      <Text
-                        style={[
-                          styles.forgetText,
-                          uninstallArm === selectedTarget.id && styles.detailRemoveArmedText,
-                        ]}>
-                        {uninstallArm === selectedTarget.id
-                          ? `Tap again to remove ${selectedTarget.label} remap`
-                          : `Restore stock ${selectedTarget.label}`}
-                      </Text>
-                    </Pressable>
+                    <>
+                      <Pressable
+                        focusable
+                        disabled={!!appBusy}
+                        style={focusable([styles.detailOpenBtn])}
+                        onPress={() => openApp(selectedTarget.id)}>
+                        <Text style={styles.detailOpenText}>
+                          {appBusy === 'opening' ? 'Launching…' : `Test Launch ${selectedTarget.label}`}
+                        </Text>
+                      </Pressable>
+
+                      <Pressable
+                        focusable
+                        disabled={!!appBusy}
+                        style={focusable([
+                          styles.detailRemoveBtn,
+                          uninstallArm === selectedTarget.id && styles.detailRemoveArmed,
+                        ])}
+                        onPress={() => uninstallApp(selectedTarget.id)}>
+                        <Text
+                          style={[
+                            styles.forgetText,
+                            uninstallArm === selectedTarget.id && styles.detailRemoveArmedText,
+                          ]}>
+                          {uninstallArm === selectedTarget.id
+                            ? `Tap again to remove ${selectedTarget.label} remap`
+                            : `Restore stock ${selectedTarget.label}`}
+                        </Text>
+                      </Pressable>
+                    </>
                   )}
                 </View>
 

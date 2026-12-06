@@ -104,17 +104,28 @@ setup_env() {
   need python3 "Install python3 (used to read catalog.json)."
 }
 
-# --- args --------------------------------------------------------------------
+# --- args (allow global flags before OR after the subcommand) ----------------
+POSITIONAL=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --repo) need_arg "$@"; REPO_URL="$2"; shift 2 ;;
+    --repo=*) REPO_URL="${1#*=}"; shift ;;
     --dir)  need_arg "$@"; LOCAL_DIR="$2"; shift 2 ;;
-    --ip)   need_arg "$@"; DEVICE_IP="$2"; shift 2 ;;
+    --dir=*) LOCAL_DIR="${1#*=}"; shift ;;
+    --ip|--device) need_arg "$@"; DEVICE_IP="$2"; shift 2 ;;
+    --ip=*|--device=*) DEVICE_IP="${1#*=}"; shift ;;
     --debug) DEBUG=1; shift ;;
-    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) break ;;
+    -h|--help)
+      if [[ ${#POSITIONAL[@]} -eq 0 ]]; then
+        sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'
+        exit 0
+      fi
+      POSITIONAL+=("$1"); shift
+      ;;
+    *) POSITIONAL+=("$1"); shift ;;
   esac
 done
+set -- "${POSITIONAL[@]}"
 CMD="${1:-list}"; shift || true
 
 catalog_url() { printf '%s/raw/main/catalog.json' "${REPO_URL%.git}"; }
@@ -200,6 +211,30 @@ import json,sys
 d=json.load(sys.stdin); want=sys.argv[1]; field=sys.argv[2]
 a=next((x for x in d.get('apps',[]) if x.get('id')==want), None)
 print('' if a is None else a.get(field,''))" "$1" "$2"
+}
+
+# Resolve either a full component ID (app.vegatube.main) or a short name/slug
+# (vegatube, cinevega, blockdrop, minesweeper, 2048, snake, doom, etc.)
+resolve_app_id() {
+  local want="${1:-}"
+  [[ -n "$want" ]] || return 1
+  fetch_catalog | python3 -c "
+import json, re, sys
+apps = json.load(sys.stdin).get('apps', [])
+want = sys.argv[1].strip()
+low = want.lower()
+slug = re.sub(r'[^a-z0-9]', '', low)
+for a in apps:
+    if a.get('id') == want:
+        print(a['id']); raise SystemExit(0)
+for a in apps:
+    aid = a.get('id', '').lower()
+    aname = re.sub(r'[^a-z0-9]', '', a.get('name', '').lower())
+    apath = a.get('path', '').split('/')[-1].lower()
+    if low in (aid, apath, aname) or slug == aname or aid.endswith('.' + low + '.main') or aid == 'app.' + low + '.main':
+        print(a['id']); raise SystemExit(0)
+print(want)
+" "$want"
 }
 
 app_path() { app_field "$1" path; }
@@ -451,15 +486,16 @@ cmd_search() {
 }
 
 cmd_info() {
-  [[ -n "$1" ]] || die "Usage: fyaisa info <app-id>"
-  local out; out="$(fetch_catalog | cat_query info "$1")"
+  [[ -n "${1:-}" ]] || die "Usage: fyaisa info <app-id|short-name>"
+  local id; id="$(resolve_app_id "$1")"
+  local out; out="$(fetch_catalog | cat_query info "$id")"
   [[ "$out" == "NOTFOUND" ]] && die "App '$1' not found in catalog."
   printf '%s\n' "$out"
 }
 
 cmd_install() {
-  [[ $# -ge 1 ]] || die "Usage: fyaisa install <app-id>"
-  local id="$1"
+  [[ $# -ge 1 ]] || die "Usage: fyaisa install <app-id|short-name>"
+  local id; id="$(resolve_app_id "$1")"
   cmd_info "$id" >/dev/null
   require_device
   # Resolve the source folder exactly once, before building. app_src_dir can
@@ -477,22 +513,38 @@ cmd_install() {
 }
 
 cmd_update() {
-  [[ $# -ge 1 ]] || die "Usage: fyaisa update <app-id>"
-  info "Rebuilding $1 from your local checkout and reinstalling"
+  [[ $# -ge 1 ]] || die "Usage: fyaisa update <app-id|short-name>"
+  local id; id="$(resolve_app_id "$1")"
+  info "Rebuilding $id from your local checkout and reinstalling"
   (cd "$LOCAL_DIR" && git pull --ff-only 2>/dev/null) || warn "git pull skipped/failed (continuing with local copy)"
-  cmd_install "$1"
+  cmd_install "$id"
 }
 
 cmd_uninstall() {
-  [[ $# -ge 1 ]] || die "Usage: fyaisa uninstall <component-id>"
-  local id="$1"
+  [[ $# -ge 1 ]] || die "Usage: fyaisa uninstall <component-id|short-name>"
+  local id; id="$(resolve_app_id "$1")"
+  require_device
   info "Uninstalling $id"
+  vega device terminate-app --appName "$id" >/dev/null 2>&1 || true
   if [[ -n "$DEVICE_IP" ]]; then
     vega device uninstall-app --appName "$id" --device "$DEVICE_IP" || die "Uninstall failed for $id"
   else
     vega device uninstall-app --appName "$id" || die "Uninstall failed for $id"
   fi
   ok "Removed $id"
+}
+
+cmd_launch() {
+  [[ $# -ge 1 ]] || die "Usage: fyaisa launch <app-id|short-name>"
+  local id; id="$(resolve_app_id "$1")"
+  require_device
+  info "Launching $id on Fire TV..."
+  if [[ -n "$DEVICE_IP" ]]; then
+    vega device launch-app --appName "$id" --device "$DEVICE_IP" || die "Launch failed for $id"
+  else
+    vega device launch-app --appName "$id" || die "Launch failed for $id"
+  fi
+  ok "Launched $id"
 }
 
 # ---------------------------------------------------------------------------
@@ -932,11 +984,16 @@ resolve_remap_shortcut() {
 }
 
 cmd_remap() {
-  local usage="Usage: fyaisa remap <app-id> --to <youtube|netflix|disney|paramount|spotify|music|target-id> [--name <label>]"
+  local usage="Usage: fyaisa remap <app-id|short-name> --to <youtube|netflix|disney|paramount|spotify|music|target-id> [--name <label>]
+       fyaisa remap --list
+       fyaisa remap --reset <youtube|netflix|disney|paramount|spotify|music|target-id>"
   [[ $# -ge 1 ]] || die "$usage"
-  local app_id="" to_raw="" custom_name=""
+  local app_id="" to_raw="" custom_name="" list_only=0 reset_raw=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      --list|-l) list_only=1; shift ;;
+      --reset|--unmap|--restore) need_arg "$@"; reset_raw="$2"; shift 2 ;;
+      --reset=*|--unmap=*|--restore=*) reset_raw="${1#*=}"; shift ;;
       --to) need_arg "$@"; to_raw="$2"; shift 2 ;;
       --to=*) to_raw="${1#*=}"; shift ;;
       --name) need_arg "$@"; custom_name="$2"; shift 2 ;;
@@ -948,7 +1005,63 @@ cmd_remap() {
         ;;
     esac
   done
+
+  if [[ $list_only -eq 1 ]]; then
+    info "Available Fire TV Remote Button Shortcuts:"
+    printf '  %-14s -> %-36s (%s)\n' "youtube" "com.amazon.firetv.youtube.main" "YouTube button (recommend: vegatube)"
+    printf '  %-14s -> %-36s (%s)\n' "netflix" "com.netflix.kepler.main" "Netflix button (recommend: cinevega)"
+    printf '  %-14s -> %-36s (%s)\n' "disney" "com.disney.disneyplus.kepler.main" "Disney+ button"
+    printf '  %-14s -> %-36s (%s)\n' "paramount" "com.cbs.ott.kepler.main" "Paramount+ button"
+    printf '  %-14s -> %-36s (%s)\n' "spotify" "com.spotify.tv.main" "Spotify button"
+    printf '  %-14s -> %-36s (%s)\n' "music" "com.amazon.music.tv.main" "Amazon Music button"
+    printf '  %-14s -> %-36s (%s)\n' "prime" "com.amazon.avod.main" "Prime Video button"
+    if [[ -f "$STATE_DIR/bridge.json" ]]; then
+      python3 - "$STATE_DIR/bridge.json" <<'PY'
+import json, sys
+try:
+    remaps = json.load(open(sys.argv[1])).get("remaps", {})
+    if remaps:
+        print("\nActive Remaps Recorded in ElevSH:")
+        for target, info in remaps.items():
+            print(f"  {target} -> {info.get('sourceName', '?')} ({info.get('sourceAppId', '?')})")
+except Exception:
+    pass
+PY
+    fi
+    return 0
+  fi
+
+  if [[ -n "$reset_raw" ]]; then
+    local resolved_reset target_reset
+    resolved_reset="$(resolve_remap_shortcut "$reset_raw")"
+    target_reset="${resolved_reset%%|*}"
+    require_device
+    info "Removing remapped package $target_reset to restore stock button behavior..."
+    vega device terminate-app --appName "$target_reset" >/dev/null 2>&1 || true
+    if [[ -n "$DEVICE_IP" ]]; then
+      vega device uninstall-app --appName "$target_reset" --device "$DEVICE_IP" || die "Could not remove $target_reset"
+    else
+      vega device uninstall-app --appName "$target_reset" || die "Could not remove $target_reset"
+    fi
+    if [[ -f "$STATE_DIR/bridge.json" ]]; then
+      python3 - "$STATE_DIR/bridge.json" "$target_reset" <<'PY'
+import json, sys
+p, t = sys.argv[1:3]
+try:
+    d = json.load(open(p))
+    if isinstance(d.get("remaps"), dict) and t in d["remaps"]:
+        del d["remaps"][t]
+        json.dump(d, open(p, "w"), indent=2)
+except Exception:
+    pass
+PY
+    fi
+    ok "Restored $target_reset (you can now reinstall the stock app from the Amazon Appstore if desired)."
+    return 0
+  fi
+
   [[ -n "$app_id" && -n "$to_raw" ]] || die "$usage"
+  app_id="$(resolve_app_id "$app_id")"
 
   local resolved target_id default_label
   resolved="$(resolve_remap_shortcut "$to_raw")"
@@ -1263,18 +1376,50 @@ PY
   printf '%s============================================================%s\n\n' "$GRN" "$RST" >&2
 }
 
+cmd_doctor() {
+  local port=47821
+  printf '\n%sFYAISA Environment & ElevSH Doctor%s\n' "$CYN" "$RST"
+  printf '  Checkout dir : %s\n' "$LOCAL_DIR"
+  if command -v node >/dev/null 2>&1; then
+    ok "Node.js      : $(node -v)"
+  else
+    warn "Node.js      : not found in PATH"
+  fi
+  if command -v vega >/dev/null 2>&1; then
+    ok "Vega SDK CLI : $(command -v vega)"
+  else
+    warn "Vega SDK CLI : not found in PATH (install or source ~/vega/env)"
+  fi
+  if curl -fsS --max-time 2 "http://127.0.0.1:$port/ping" >/dev/null 2>&1; then
+    ok "ElevSH Bridge: ONLINE on port $port"
+  else
+    warn "ElevSH Bridge: offline (run: fyaisa service install)"
+  fi
+  if command -v vega >/dev/null 2>&1; then
+    local addrs; addrs="$(device_targets)"
+    if [[ -n "$addrs" ]]; then
+      ok "Fire TV      : connected ($(printf '%s' "$addrs" | tr '\n' ' '))"
+    else
+      warn "Fire TV      : no device connected (run: fyaisa setup --ip <fire-tv-ip>)"
+    fi
+  fi
+  printf '\n'
+}
+
 main() {
   setup_env
   case "$CMD" in
     setup) cmd_setup "$@" ;;
     service) cmd_service "$@" ;;
     remap) cmd_remap "$@" ;;
+    doctor|status) cmd_doctor "$@" ;;
+    launch|open|run) cmd_launch "$@" ;;
     list) cmd_list ;;
     search) cmd_search "${1:-}" ;;
     info) cmd_info "${1:-}" ;;
     install) cmd_install "${1:-}" ;;
     update) cmd_update "${1:-}" ;;
-    uninstall) cmd_uninstall "${1:-}" ;;
+    uninstall|remove) cmd_uninstall "${1:-}" ;;
     add-app) cmd_add_app "$@" ;;
     devices) cmd_devices ;;
     approve) cmd_approve "$@" ;;

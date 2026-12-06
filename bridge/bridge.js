@@ -47,7 +47,7 @@ const flag = (name, fallback = undefined) => {
 const has = (name) => args.includes(name);
 
 const PORT = parseInt(flag('--port', '47821'), 10);
-const HOST_DIR = flag('--hub-dir', process.env.FYAISA_DIR || path.join(os.homedir(), 'FYAISA'));
+const HOST_DIR = flag('--hub-dir', process.env.FYAISA_DIR || path.resolve(__dirname, '..'));
 const REPO_URL = flag('--repo', 'https://github.com/AaronYTDev/FYAISA');
 const BIND = has('--lan') ? '0.0.0.0' : '127.0.0.1';
 const PAIR_TTL_MS = 10 * 60 * 1000;
@@ -56,6 +56,34 @@ const TVIP_TTL_MS = 72 * 60 * 60 * 1000;
 const STATE_DIR = path.join(os.homedir(), '.fyaisa');
 const STATE_FILE = path.join(STATE_DIR, 'bridge.json');
 const LOG_FILE = path.join(STATE_DIR, 'bridge.log');
+
+// Ensure background systemd/launchd services always have vega, node, and npm in PATH.
+(function ensureToolPaths() {
+  const home = os.homedir();
+  const candidates = [
+    path.join(home, 'vega', 'bin'),
+    path.join(home, '.vega', 'bin'),
+    '/opt/vega/bin',
+    path.join(home, 'kepler', 'bin'),
+    path.join(home, '.local', 'bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+  ];
+  for (const base of [path.join(home, '.local', 'nodejs'), path.join(home, '.nvm', 'versions', 'node')]) {
+    try {
+      for (const entry of fs.readdirSync(base)) {
+        candidates.push(path.join(base, entry, 'bin'));
+      }
+    } catch {}
+  }
+  const current = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const c of candidates) {
+    if (!current.includes(c) && fs.existsSync(c)) {
+      current.unshift(c);
+    }
+  }
+  process.env.PATH = current.join(path.delimiter);
+})();
 
 // Bounded surfaces: request bodies, pairing attempts and logs all have hard
 // ceilings. The bridge is long-lived, so none of them may grow without one.
@@ -429,11 +457,19 @@ function run(cmd, args, cwd, onLog, timeoutMs = 0) {
 // connect` needs for device commands to reach it. Loopback and anything
 // that isn't IPv4 means we don't know the TV (e.g. a PC-side curl), so
 // callers just skip the reconnect.
+function isNonLoopbackIpv4(ip) {
+  return typeof ip === 'string' && /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && !ip.startsWith('127.') && ip !== '0.0.0.0';
+}
+
 function clientIpOf(req) {
   const raw = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
-  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(raw)) return '';
-  if (raw.startsWith('127.') || raw === '0.0.0.0') return '';
-  return raw;
+  if (isNonLoopbackIpv4(raw)) return raw;
+  if (isNonLoopbackIpv4(STATE.tvIp)) return STATE.tvIp;
+  try {
+    const saved = fs.readFileSync(path.join(STATE_DIR, 'last-device'), 'utf8').trim().split(':')[0];
+    if (isNonLoopbackIpv4(saved)) return saved;
+  } catch {}
+  return '';
 }
 
 // --- Remote app source -------------------------------------------------------
@@ -997,10 +1033,11 @@ function appGate(req, res) {
     return false;
   }
   if (appId === OWNER_APP) {
-    // FYAISA's own requests teach us the TV's address, which is what
-    // auto-approvals are pinned to (a LAN client cannot claim it).
+    // FYAISA's own LAN requests teach us the TV's address, which is what
+    // auto-approvals are pinned to. Ignore loopback (127.0.0.1) so requests
+    // arriving over the reverse discovery tunnel never wipe out the real LAN IP.
     const ip = clientIp(req);
-    if (STATE.tvIp !== ip || Date.now() - (STATE.tvIpAt || 0) > 60 * 1000) {
+    if (isNonLoopbackIpv4(ip) && (STATE.tvIp !== ip || Date.now() - (STATE.tvIpAt || 0) > 60 * 1000)) {
       STATE.tvIp = ip;
       STATE.tvIpAt = Date.now();
       saveState(STATE);
@@ -1408,6 +1445,10 @@ async function handleRequest(req, res) {
     const body = await readBody(req, res);
     const appId = String(body.appId || '');
     if (!APP_ID_RE.test(appId)) return json(res, 400, { error: 'bad appId', code: 'bad_app_id' });
+    const ip = clientIpOf(req);
+    if (ip) {
+      await run('vega', ['exec', 'vda', 'connect', `${ip}:5555`], HOST_DIR, () => {}, 20_000);
+    }
     const out = [];
     const rc = await run(
       'vega',
