@@ -15,6 +15,7 @@ your own Fire TV.
 
 ```
 FYAISA/
+├── install.sh                # one-script installer: clones, links CLI, starts service, installs hub
 ├── catalog.json              # the hub index, every app registers here
 ├── fyaisa                    # host CLI: setup / service / remap / list / search / build / install / connect
 ├── apps/
@@ -38,28 +39,39 @@ FYAISA/
 ├── icons/                    # launcher icon art (SVG/PNG sources; each app ships its PNG)
 ├── installer/                # the FYAISA app (on-device catalog browser)
 └── scripts/
-    ├── setup.sh              # one-command guided setup + background service installer
+    ├── setup.sh              # wrapper for ./install.sh
     └── install-hub.sh        # build + install the hub app itself
 ```
 
-## One-command setup (New in v2.1.0)
+## One-script install & setup
 
-Instead of manually starting `fyaisa connect --lan` every time you want to install an app from your couch, run the guided setup once:
+Run one command and everything is installed, paired, and launched on your Fire TV:
 
 ```bash
-git clone https://github.com/AaronYTDev/FYAISA
-cd FYAISA
-./fyaisa setup
+curl -fsSL https://raw.githubusercontent.com/AaronYTDev/FYAISA/main/install.sh | bash
 ```
 
-`./fyaisa setup` checks your Vega SDK, builds and installs the FYAISA hub onto your Fire TV, and optionally registers ElevSH as a user background service (`systemd --user` on Linux, `launchd` on macOS). Once installed as a service, the FYAISA TV app auto-discovers your PC on boot and pairs automatically without typing IPs or 6-digit codes.
-
-You can manage the background daemon at any time:
+Or if you already cloned the repo:
 
 ```bash
-./fyaisa service install
-./fyaisa service status
-./fyaisa service uninstall
+./install.sh
+```
+
+(You can also pass your Fire TV IP directly with `./install.sh --ip 192.168.1.50`.)
+
+What `install.sh` does in a single run:
+1. Clones or updates FYAISA in `~/.fyaisa/repo` (or uses your current clone) and links `fyaisa` into `~/.local/bin`.
+2. Auto-detects your Vega SDK (`~/vega/env`) and Node 20+.
+3. Connects to your Fire TV (auto-detects an existing link or asks once for your Fire TV IP).
+4. Installs and starts the **ElevSH background service** (`systemd --user` on Linux, `launchd` on macOS, or a background daemon fallback), opens the reverse discovery tunnel, and pre-authorizes your Fire TV so no IP or 6-digit pairing code is needed.
+5. Builds, installs, and launches the **FYAISA Hub** right onto your Fire TV screen.
+
+You can check or control the background service at any time:
+
+```bash
+fyaisa service status
+fyaisa service install
+fyaisa service uninstall
 ```
 
 ## Quick start (manual CLI)

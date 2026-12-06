@@ -6,9 +6,8 @@
 #   ./scripts/install-hub.sh aarch64             aarch64 Release
 #   ./scripts/install-hub.sh x86_64 --device <ip:port>
 #
-# Needs the Vega CLI on PATH (source ~/vega/env) and Node.js 20+. Always
-# clean-builds: incremental builds reuse stale staging and can drop the
-# launcher icon from the package (see docs/HOMEBREW.md).
+# Automatically locates ~/vega/env and Node.js 20+ if they are not already on
+# PATH. Always clean-builds so the launcher icon is never dropped.
 set -euo pipefail
 
 usage() {
@@ -61,6 +60,25 @@ esac
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_DIR="$REPO_DIR/installer"
 
+if ! command -v node >/dev/null 2>&1; then
+  for ncand in "$HOME"/.local/nodejs/node-*/bin "$HOME"/.nvm/versions/node/v*/bin /opt/homebrew/bin /usr/local/bin; do
+    if [ -x "$ncand/node" ]; then
+      export PATH="$ncand:$PATH"
+      break
+    fi
+  done
+fi
+
+if ! command -v vega >/dev/null 2>&1; then
+  for cand in "$HOME/vega/env" "$HOME/.vega/env" "/opt/vega/env" "$HOME/kepler/env"; do
+    if [ -f "$cand" ]; then
+      # shellcheck disable=SC1090
+      . "$cand" >/dev/null 2>&1 || true
+      command -v vega >/dev/null 2>&1 && break
+    fi
+  done
+fi
+
 command -v vega >/dev/null 2>&1 || {
   echo "error: vega CLI not found. Run: source ~/vega/env" >&2
   exit 1
@@ -75,10 +93,7 @@ cd "$APP_DIR"
 rm -rf build buildinfo.json dist
 npm run build:release -- --target "$ARCH"
 
-# vega device commands need a live vda link, and the link drops whenever the
-# stick sleeps: reconnect to the requested or last-known device when no device
-# is visible. install-app resolves the Release package from --dir itself, so
-# there is no vpkg filename to guess here.
+# Reconnect to the requested or last-known device when no device is visible.
 if ! vega device list 2>/dev/null | grep -qE '([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]+'; then
   saved="$DEVICE"
   [ -n "$saved" ] || saved="$(cat "$HOME/.fyaisa/last-device" 2>/dev/null || true)"
