@@ -1275,12 +1275,22 @@ async function handleRequest(req, res) {
   }
 
   if (path_ === '/status' && req.method === 'GET') {
+    const normalizedRemaps = {};
+    for (const [targetId, entry] of Object.entries(STATE.remaps || {})) {
+      if (!entry || typeof entry !== 'object') continue;
+      normalizedRemaps[targetId] = {
+        ...entry,
+        appId: entry.appId || entry.sourceAppId || '',
+        appName: entry.appName || entry.sourceName || '',
+        installedAt: entry.installedAt || entry.updatedAt || 0,
+      };
+    }
     return json(res, 200, {
       ok: true,
       service: 'fyaisa-bridge',
       version: '2.1.0',
       tvIp: STATE.tvIp || null,
-      remaps: STATE.remaps || {},
+      remaps: normalizedRemaps,
       activeJob: activeJob() || null,
     });
   }
